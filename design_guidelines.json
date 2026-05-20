@@ -1,0 +1,131 @@
+{
+  "project_name": "FightForge AI",
+  "app_type": "hybrid_fullstack",
+  "theme": "dark",
+  "archetype": "2_Performance_Pro",
+  "typography": {
+    "headings": {
+      "family": "Anton",
+      "import_url": "https://fonts.googleapis.com/css2?family=Anton&display=swap",
+      "classes": "font-['Anton'] tracking-tight uppercase"
+    },
+    "body": {
+      "family": "Manrope",
+      "import_url": "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700&display=swap",
+      "classes": "font-['Manrope']"
+    },
+    "mono": {
+      "family": "JetBrains Mono",
+      "import_url": "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap",
+      "classes": "font-['JetBrains_Mono'] tracking-tighter"
+    }
+  },
+  "colors": {
+    "background": "#0A0A0A",
+    "surface": "#121212",
+    "surface_elevated": "#1A1A1A",
+    "primary": "#FF3B30",
+    "primary_hover": "#D62828",
+    "secondary": "#007AFF",
+    "text_primary": "#FFFFFF",
+    "text_secondary": "#A1A1AA",
+    "border": "#27272A",
+    "success": "#32D74B",
+    "warning": "#FFCC00"
+  },
+  "spacing_and_layout": {
+    "philosophy": "Tactical Minimalism with Control Room Grid for dashboards.",
+    "global_radius": "rounded-none",
+    "padding": {
+      "container": "p-4 sm:p-6 md:p-8",
+      "card": "p-4 sm:p-6"
+    }
+  },
+  "screens": {
+    "auth": {
+      "layout": "Full bleed background with brutalist login form over Crystal Glass overlay.",
+      "components": "Google + Email login inputs, 'ENTER THE FORGE' H1 heading.",
+      "visuals": "Use `fighter_wrapping_hands` as the background with `bg-black/70` overlay."
+    },
+    "mission_control": {
+      "layout": "Control Room Grid (1 column mobile, 4 columns desktop). Dense, data-heavy.",
+      "components": "North Star Metric (Weight vs Goal), AI Coach Feed (List view), Recent Fight History."
+    },
+    "video_record_upload": {
+      "layout": "Immersive camera view placeholder, minimal HUD.",
+      "components": "Massive primary action button (Record) in Electric Blaze, secondary button (Upload).",
+      "visuals": "Use `heavy_bag_hit` as a placeholder background if no camera feed."
+    },
+    "video_analysis_player": {
+      "layout": "Video area top (60vh max on mobile), interactive timeline bottom.",
+      "components": "Video Player with strike markers, timeline scrubber using dense sparkline chart, pose detection overlay (mocked via SVG lines)."
+    },
+    "fighters_database": {
+      "layout": "Tetris Grid (asymmetrical cards).",
+      "components": "Search bar, filter tags, fighter portrait cards."
+    },
+    "fighter_detail": {
+      "layout": "Hero image full bleed top, stats bento box below.",
+      "components": "Radar chart for stats (speed, power, grappling), Fight history table.",
+      "visuals": "Use `mma_fighter_cage`."
+    },
+    "style_coach": {
+      "layout": "Chat/Terminal interface.",
+      "components": "Input field for opponent, AI output typing effect with Retro-Futurism styling.",
+      "visuals": "Terminal aesthetic. Use `ai_vision_background` heavily darkened."
+    },
+    "transformation_tracker": {
+      "layout": "Split view: Image slider top, line chart bottom.",
+      "components": "Before/After photo comparison tool, weight trend chart."
+    }
+  },
+  "media": {
+    "images": [
+      {
+        "id": "heavy_bag_hit",
+        "category": "video_placeholder",
+        "url": "https://static.prod-images.emergentagent.com/jobs/9fb67587-8a4f-4882-973e-33c0ede1717e/images/dfde6c037cefff050e9da55642625cf7309cb0964ab27cd40cd0bf9b2f8ed4c4.png",
+        "description": "Cinematic heavy bag hit. Use for Video Recorder placeholder."
+      },
+      {
+        "id": "ai_vision_background",
+        "category": "background",
+        "url": "https://static.prod-images.emergentagent.com/jobs/9fb67587-8a4f-4882-973e-33c0ede1717e/images/7166c142099a9a2650dff0dbfaaf2c20c79ad5d143c5f3f78e99cfbec153b780.png",
+        "description": "Dark tactical grid with glowing overlay. Use for Style Coach or AI analysis backgrounds."
+      },
+      {
+        "id": "fighter_wrapping_hands",
+        "category": "hero",
+        "url": "https://static.prod-images.emergentagent.com/jobs/9fb67587-8a4f-4882-973e-33c0ede1717e/images/76241c7c5bf284ba6acac0e5b48233c97422a5ad127fefbc4136b8818af2944b.png",
+        "description": "Intense portrait of fighter wrapping hands. Use for Auth screen background."
+      },
+      {
+        "id": "mma_fighter_cage",
+        "category": "profile",
+        "url": "https://images.pexels.com/photos/29015508/pexels-photo-29015508.jpeg",
+        "description": "Fighter standing in cage. Use for Fighter Detail page hero."
+      },
+      {
+        "id": "boxer_training",
+        "category": "transformation",
+        "url": "https://images.pexels.com/photos/30491962/pexels-photo-30491962.jpeg",
+        "description": "Boxer working out. Use for Mission Control dashboard or Transformation Tracker."
+      }
+    ],
+    "icons": {
+      "library": "lucide-react"
+    }
+  },
+  "testing": {
+    "data_testid_rules": "All interactive elements MUST include a data-testid attribute (e.g., data-testid='record-video-button')."
+  },
+  "instructions_to_main_agent": [
+    "Build a mobile-first web app using React, Tailwind CSS, and Shadcn UI components.",
+    "Import 'Anton' and 'Manrope' fonts from Google Fonts in index.html or global CSS.",
+    "CRITICAL: Do NOT use standard Shadcn rounded cards. Override all borders to `rounded-none` for a tactical look.",
+    "Always apply `data-testid` to interactive elements.",
+    "Use the provided image URLs exclusively. No generic placeholders.",
+    "For the Video Analysis Player, mock the video playback but build a functional timeline UI below it. Use colored markers on the timeline for strikes (Red) and grappling (Blue).",
+    "For Style Coach, implement a chat-like interface with terminal styling to emphasize the 'AI processing' feel."
+  ]
+}
