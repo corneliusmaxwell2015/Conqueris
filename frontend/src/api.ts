@@ -1,0 +1,184 @@
+// Lightweight API client for FightForge AI
+import { storage } from "@/src/utils/storage";
+
+const BASE = process.env.EXPO_PUBLIC_BACKEND_URL!;
+
+export const COLORS = {
+  bg: "#0A0A0A",
+  surface: "#121212",
+  surfaceElevated: "#1A1A1A",
+  primary: "#FF3B30",
+  primaryHover: "#D62828",
+  secondary: "#007AFF",
+  text: "#FFFFFF",
+  textMuted: "#A1A1AA",
+  border: "#27272A",
+  success: "#32D74B",
+  warning: "#FFCC00",
+  gold: "#FFD700",
+};
+
+export type User = {
+  id: string;
+  email: string;
+  display_name: string;
+  current_weight_lbs?: number | null;
+  target_weight_lbs?: number | null;
+  height_in?: number | null;
+  reach_in?: number | null;
+  stance?: string | null;
+  created_at: string;
+};
+
+export type Fighter = {
+  id: string;
+  name: string;
+  nickname?: string | null;
+  discipline: string;
+  stance: string;
+  height_in: number;
+  reach_in: number;
+  weight_lbs: number;
+  record: string;
+  speed: number;
+  power: number;
+  agility: number;
+  fight_iq: number;
+  boxing: number;
+  muay_thai: number;
+  karate: number;
+  wrestling: number;
+  bjj: number;
+  bio: string;
+  image_url?: string | null;
+};
+
+export type Marker = {
+  id: string;
+  timestamp_sec: number;
+  event_type: string;
+  label?: string | null;
+  notes?: string | null;
+};
+
+export type Video = {
+  id: string;
+  user_id: string;
+  title: string;
+  description?: string | null;
+  duration_sec?: number | null;
+  source: string;
+  youtube_url?: string | null;
+  thumbnail_base64?: string | null;
+  video_base64?: string | null;
+  markers: Marker[];
+  ai_analysis?: string | null;
+  created_at: string;
+};
+
+export type FightResult = {
+  id: string;
+  user_id: string;
+  opponent_name: string;
+  bout_date: string;
+  outcome: string;
+  round_stoppage?: number | null;
+  notes?: string | null;
+  created_at: string;
+};
+
+export type TransformationLog = {
+  id: string;
+  user_id: string;
+  weight_lbs: number;
+  body_fat_pct?: number | null;
+  photo_base64?: string | null;
+  notes?: string | null;
+  log_date: string;
+};
+
+let _token: string | null = null;
+
+export async function loadToken(): Promise<string | null> {
+  if (_token) return _token;
+  _token = (await storage.secureGet("ff_token", "")) as string;
+  return _token || null;
+}
+
+export async function setToken(t: string | null) {
+  _token = t;
+  if (t) await storage.secureSet("ff_token", t);
+  else await storage.secureRemove("ff_token");
+}
+
+async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await loadToken();
+  const res = await fetch(`${BASE}/api${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const j = await res.json();
+      msg = j.detail || msg;
+    } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export const api = {
+  register: (email: string, password: string, display_name: string) =>
+    req<{ token: string; user: User }>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password, display_name }),
+    }),
+  login: (email: string, password: string) =>
+    req<{ token: string; user: User }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  me: () => req<User>("/auth/me"),
+  updateMe: (patch: Partial<User>) =>
+    req<User>("/auth/me", { method: "PATCH", body: JSON.stringify(patch) }),
+
+  listFighters: () => req<Fighter[]>("/fighters"),
+  getFighter: (id: string) => req<Fighter>(`/fighters/${id}`),
+
+  createVideo: (payload: Partial<Video>) =>
+    req<Video>("/videos", { method: "POST", body: JSON.stringify(payload) }),
+  listVideos: () => req<Video[]>("/videos"),
+  getVideo: (id: string) => req<Video>(`/videos/${id}`),
+  deleteVideo: (id: string) => req<{ deleted: string }>(`/videos/${id}`, { method: "DELETE" }),
+  addMarker: (videoId: string, marker: Omit<Marker, "id">) =>
+    req<Video>(`/videos/${videoId}/markers`, {
+      method: "POST",
+      body: JSON.stringify(marker),
+    }),
+  deleteMarker: (videoId: string, markerId: string) =>
+    req<Video>(`/videos/${videoId}/markers/${markerId}`, { method: "DELETE" }),
+
+  addFightResult: (p: Omit<FightResult, "id" | "user_id" | "created_at">) =>
+    req<FightResult>("/fight-results", { method: "POST", body: JSON.stringify(p) }),
+  listFightResults: () => req<FightResult[]>("/fight-results"),
+
+  addTransformation: (p: Omit<TransformationLog, "id" | "user_id" | "log_date">) =>
+    req<TransformationLog>("/transformation-logs", { method: "POST", body: JSON.stringify(p) }),
+  listTransformation: () => req<TransformationLog[]>("/transformation-logs"),
+
+  styleCoach: (opponent_description: string, target_fighter_id?: string, user_notes?: string) =>
+    req<{ recommendation: string; style_name?: string; drills: string[] }>("/ai/style-coach", {
+      method: "POST",
+      body: JSON.stringify({ opponent_description, target_fighter_id, user_notes }),
+    }),
+  analyzeVideo: (video_id: string) =>
+    req<{ analysis: string; detected_events: any[] }>("/ai/analyze-video", {
+      method: "POST",
+      body: JSON.stringify({ video_id }),
+    }),
+};
