@@ -278,4 +278,4 @@ export const api = {
 };
 
 export const SENSEI_AVATAR =
-  "https://customer-assets.emergentagent.com/job_combat-recorder/artifacts/rkok74q1_image.png";
+  "https://customer-assets.emergentagent.com/job_combat-recorder/artifacts/n6xz14bi_Gemini_Generated_Image_7oo4x07oo4x07oo4.png";
