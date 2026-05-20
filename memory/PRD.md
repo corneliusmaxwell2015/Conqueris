@@ -42,7 +42,6 @@ Use Emergent **Publish** button (top-right). Bundle ID `ai.fightforge.app`, vers
 - Phase 3 (Importer + OAuth + ELITE): 25/25 PASS
 
 ## Future Enhancements
-- 7-day free trial on PRO/ELITE (currently no trial)
 - Full Stripe webhook signature verification (requires real webhook secret)
 - ✅ ~~YouTube iframe playback embedded inside the app with native marker syncing~~ **DELIVERED Phase 4**
 - Wikipedia/SportRadar fighter metadata enrichment for user-added fighters
