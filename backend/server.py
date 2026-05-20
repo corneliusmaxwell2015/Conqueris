@@ -651,42 +651,59 @@ async def billing_checkout(payload: BillingCheckoutIn, request: Request, current
 
 @api.get("/billing/checkout/{session_id}")
 async def billing_checkout_status(session_id: str, request: Request, current=Depends(get_current_user)):
-    """Polled by the frontend after Stripe redirect — fetches live status from Stripe
-    and applies tier if paid. Idempotent."""
-    sc = stripe_client(str(request.base_url))
-    try:
-        info: CheckoutStatusResponse = await sc.get_checkout_status(session_id)
-    except Exception as e:
-        raise HTTPException(502, f"Stripe lookup failed: {e}")
-
-    payment_doc = await db.payments.find_one({"session_id": session_id, "user_id": current["id"]}, {"_id": 0})
+    """Polled by the frontend after Stripe redirect. Primary source of truth is
+    db.payments (updated by the webhook). Stripe retrieve is best-effort because
+    the Emergent proxy may not support retrieve for sk_test_emergent."""
+    payment_doc = await db.payments.find_one(
+        {"session_id": session_id, "user_id": current["id"]}, {"_id": 0}
+    )
     if not payment_doc:
         raise HTTPException(404, "Payment session not found")
 
-    # Update record
-    await db.payments.update_one(
-        {"session_id": session_id},
-        {"$set": {"status": info.status, "payment_status": info.payment_status, "updated_at": now_iso()}},
-    )
-
+    # If webhook already marked complete, apply tier (idempotent)
     applied = False
-    if info.payment_status == "paid" and payment_doc.get("status") != "complete":
-        # apply tier
-        tier = payment_doc["tier"]
-        days = payment_doc["days"]
-        new_exp = datetime.now(timezone.utc) + timedelta(days=days)
-        await db.users.update_one(
-            {"id": current["id"]},
-            {"$set": {"tier": tier, "tier_expires_at": new_exp.isoformat()}},
+    if payment_doc.get("status") == "complete" and payment_doc.get("payment_status") == "paid":
+        # ensure user tier is current
+        user = await db.users.find_one({"id": current["id"]}, {"_id": 0, "password_hash": 0})
+        if user.get("tier") != payment_doc["tier"] or not user.get("tier_expires_at"):
+            new_exp = datetime.now(timezone.utc) + timedelta(days=payment_doc["days"])
+            await db.users.update_one(
+                {"id": current["id"]},
+                {"$set": {"tier": payment_doc["tier"], "tier_expires_at": new_exp.isoformat()}},
+            )
+            applied = True
+
+    # Best-effort Stripe lookup (may fail with sk_test_emergent proxy)
+    live_status = payment_doc.get("status") or "pending"
+    live_payment_status = payment_doc.get("payment_status") or "unpaid"
+    try:
+        sc = stripe_client(str(request.base_url))
+        info: CheckoutStatusResponse = await sc.get_checkout_status(session_id)
+        live_status = info.status
+        live_payment_status = info.payment_status
+        await db.payments.update_one(
+            {"session_id": session_id},
+            {"$set": {"status": info.status, "payment_status": info.payment_status, "updated_at": now_iso()}},
         )
-        await db.payments.update_one({"session_id": session_id}, {"$set": {"status": "complete"}})
-        applied = True
+        if info.payment_status == "paid" and payment_doc.get("status") != "complete":
+            tier = payment_doc["tier"]
+            days = payment_doc["days"]
+            new_exp = datetime.now(timezone.utc) + timedelta(days=days)
+            await db.users.update_one(
+                {"id": current["id"]},
+                {"$set": {"tier": tier, "tier_expires_at": new_exp.isoformat()}},
+            )
+            await db.payments.update_one({"session_id": session_id}, {"$set": {"status": "complete"}})
+            applied = True
+    except Exception as e:
+        log.info(f"Stripe lookup skipped (proxy may not support retrieve): {e}")
+        # Continue with DB state only
 
     user = await db.users.find_one({"id": current["id"]}, {"_id": 0, "password_hash": 0})
     return {
         "session_id": session_id,
-        "status": info.status,
-        "payment_status": info.payment_status,
+        "status": live_status,
+        "payment_status": live_payment_status,
         "tier_applied": applied,
         "user": user_to_out(user).dict(),
     }
