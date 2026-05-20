@@ -44,8 +44,15 @@ Use Emergent **Publish** button (top-right). Bundle ID `ai.fightforge.app`, vers
 ## Future Enhancements
 - Full Stripe webhook signature verification (requires real webhook secret)
 - ✅ ~~YouTube iframe playback embedded inside the app with native marker syncing~~ **DELIVERED Phase 4**
-- Wikipedia/SportRadar fighter metadata enrichment for user-added fighters
-- Refactor server.py into routers/ modules (flagged by testing agent)
+- ✅ ~~Wikipedia/SportRadar fighter metadata enrichment for user-added fighters~~ **DELIVERED Phase 5 (Wikipedia)**
+- Refactor server.py into routers/ modules (flagged by testing agent — server.py is now 1414 lines)
+- Optional: add SportRadar API key support alongside Wikipedia for official pro stats
+
+## Phase 5 — User-Added Fighters with AI Enrichment (delivered)
+- `POST /api/fighters/enrich {name}` — server-side Wikipedia opensearch + page summary + intro extracts (User-Agent compliant), then Gemini 2.5 Flash parses the extract into structured Fighter JSON with stat estimation (1-100 across speed/power/agility/IQ + boxing/muay_thai/karate/wrestling/BJJ).
+- Returns `{source, wiki_title, wiki_url, proposed:Fighter, raw_extract}`. Frontend confirms then POSTs to `/api/fighters` to save.
+- Fighters tab has a new "+ ADD" gold button (top-right). Modal: enter name → "FETCH" → preview card with avatar + animated stat bars + bio + Wikipedia attribution → "ADD TO DATABASE" persists.
+- Backend testing: **12/12 PASS** (auth, 400/404/401 edge cases, real fighters parsed correctly, persistence round-trip verified).
 
 ## Phase 4 — In-App YouTube Playback with Synced Markers (delivered)
 - `react-native-webview` installed; new `YouTubeEmbed` component (`/app/frontend/src/YouTubeEmbed.tsx`) loads the YouTube IFrame Player API inside a WebView (mobile) / iframe (web).
