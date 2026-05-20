@@ -263,6 +263,18 @@ export const api = {
       body: JSON.stringify({ opponent_description, target_fighter_id, weeks, fight_date }),
     }),
   getCamp: () => req<FightCamp | null>("/fight-camp"),
+
+  // Fighter enrichment via Wikipedia + AI
+  enrichFighter: (name: string) =>
+    req<{
+      source: string;
+      wiki_title?: string | null;
+      wiki_url?: string | null;
+      proposed: Fighter;
+      raw_extract?: string | null;
+    }>("/fighters/enrich", { method: "POST", body: JSON.stringify({ name }) }),
+  saveFighter: (fighter: Fighter) =>
+    req<Fighter>("/fighters", { method: "POST", body: JSON.stringify(fighter) }),
 };
 
 export const SENSEI_AVATAR =

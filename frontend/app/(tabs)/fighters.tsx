@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Image } from "react-native";
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Image, Modal, ActivityIndicator, Alert, ScrollView, KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { api, COLORS, Fighter } from "@/src/api";
@@ -10,9 +10,47 @@ export default function Fighters() {
   const [fighters, setFighters] = useState<Fighter[]>([]);
   const [q, setQ] = useState("");
 
-  useEffect(() => {
-    api.listFighters().then(setFighters).catch(() => {});
-  }, []);
+  // Add fighter modal state
+  const [addOpen, setAddOpen] = useState(false);
+  const [searchName, setSearchName] = useState("");
+  const [enriching, setEnriching] = useState(false);
+  const [enriched, setEnriched] = useState<{ proposed: Fighter; wiki_title?: string | null; wiki_url?: string | null; raw_extract?: string | null } | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = () => api.listFighters().then(setFighters).catch(() => {});
+
+  useEffect(() => { load(); }, []);
+
+  const runEnrich = async () => {
+    if (!searchName.trim()) return;
+    setEnriching(true);
+    setEnriched(null);
+    try {
+      const r = await api.enrichFighter(searchName.trim());
+      setEnriched(r);
+    } catch (e: any) {
+      Alert.alert("Lookup failed", e.message || "Could not find on Wikipedia");
+    } finally {
+      setEnriching(false);
+    }
+  };
+
+  const saveProposed = async () => {
+    if (!enriched) return;
+    setSaving(true);
+    try {
+      await api.saveFighter(enriched.proposed);
+      setAddOpen(false);
+      setEnriched(null);
+      setSearchName("");
+      await load();
+      Alert.alert("Added", `${enriched.proposed.name} is now in your DB.`);
+    } catch (e: any) {
+      Alert.alert("Save failed", e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const filtered = fighters.filter(
     (f) =>
@@ -24,8 +62,14 @@ export default function Fighters() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.header}>
-        <Text style={styles.title}>FIGHTERS DATABASE</Text>
-        <Text style={styles.sub}>{fighters.length} legends archived</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>FIGHTERS DATABASE</Text>
+          <Text style={styles.sub}>{fighters.length} legends archived</Text>
+        </View>
+        <TouchableOpacity testID="add-fighter-btn" onPress={() => setAddOpen(true)} style={styles.addBtn}>
+          <Ionicons name="add" size={18} color="#000" />
+          <Text style={styles.addBtnText}>ADD</Text>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.searchBox}>
@@ -93,9 +137,11 @@ const MiniStat = ({ label, value }: { label: string; value: number }) => (
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
-  header: { padding: 16, paddingBottom: 8 },
+  header: { padding: 16, paddingBottom: 8, flexDirection: "row", alignItems: "center" },
   title: { color: COLORS.text, fontSize: 22, fontWeight: "900", letterSpacing: 2 },
   sub: { color: COLORS.textMuted, fontSize: 12, marginTop: 2, letterSpacing: 1 },
+  addBtn: { flexDirection: "row", alignItems: "center", backgroundColor: COLORS.gold, paddingHorizontal: 12, paddingVertical: 8, gap: 4 },
+  addBtnText: { color: "#000", fontSize: 12, fontWeight: "900", letterSpacing: 1.5 },
   searchBox: {
     margin: 16,
     marginTop: 8,
@@ -124,4 +170,28 @@ const styles = StyleSheet.create({
   miniStat: { marginRight: 16 },
   miniStatLabel: { color: COLORS.textMuted, fontSize: 9, letterSpacing: 1, fontWeight: "700" },
   miniStatVal: { color: COLORS.text, fontSize: 16, fontWeight: "900" },
+  modalWrap: { flex: 1, backgroundColor: "rgba(0,0,0,0.85)", padding: 16, justifyContent: "center" },
+  modalCard: { backgroundColor: COLORS.surface, padding: 16, borderWidth: 1, borderColor: COLORS.border, maxHeight: "92%" },
+  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
+  modalTitle: { color: COLORS.text, fontSize: 14, fontWeight: "900", letterSpacing: 2 },
+  modalHint: { color: COLORS.textMuted, fontSize: 11, marginBottom: 10, lineHeight: 15 },
+  input: { backgroundColor: COLORS.surfaceElevated, color: COLORS.text, padding: 12, fontSize: 14, borderWidth: 1, borderColor: COLORS.border },
+  enrichBtn: { backgroundColor: COLORS.gold, paddingHorizontal: 14, justifyContent: "center", alignItems: "center" },
+  enrichBtnText: { color: "#000", fontWeight: "900", letterSpacing: 1.5, fontSize: 12 },
+  previewScroll: { marginTop: 12, backgroundColor: COLORS.surfaceElevated, borderWidth: 1, borderColor: COLORS.border, maxHeight: 460 },
+  previewImg: { width: 80, height: 100 },
+  previewName: { color: COLORS.text, fontSize: 16, fontWeight: "900", letterSpacing: 1 },
+  previewDisc: { color: COLORS.primary, fontSize: 11, marginTop: 2, fontWeight: "700" },
+  previewRec: { color: COLORS.gold, fontSize: 14, marginTop: 4, fontWeight: "900" },
+  previewBio: { color: COLORS.textMuted, fontSize: 11, marginTop: 4 },
+  statsBlock: { marginTop: 12 },
+  statRow: { flexDirection: "row", alignItems: "center", marginBottom: 5 },
+  statLabel: { color: COLORS.textMuted, fontSize: 10, fontWeight: "700", width: 90 },
+  statBar: { flex: 1, height: 6, backgroundColor: COLORS.surface },
+  statFill: { height: 6, backgroundColor: COLORS.primary },
+  statVal: { color: COLORS.text, fontSize: 11, fontWeight: "900", width: 30, textAlign: "right" },
+  bioText: { color: COLORS.text, fontSize: 12, lineHeight: 17, marginTop: 12 },
+  wikiLink: { color: COLORS.secondary, fontSize: 10, marginTop: 8, fontStyle: "italic" },
+  saveBtn: { backgroundColor: COLORS.primary, padding: 14, alignItems: "center", marginTop: 12 },
+  saveBtnText: { color: "#fff", fontWeight: "900", letterSpacing: 2, fontSize: 13 },
 });

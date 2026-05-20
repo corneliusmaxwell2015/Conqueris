@@ -346,6 +346,173 @@ async def create_fighter(fighter: Fighter, current=Depends(get_current_user)):
     return fighter
 
 
+class EnrichIn(BaseModel):
+    name: str
+
+
+class EnrichOut(BaseModel):
+    source: str  # "wikipedia"
+    wiki_title: Optional[str] = None
+    wiki_url: Optional[str] = None
+    proposed: Fighter
+    raw_extract: Optional[str] = None
+
+
+async def wikipedia_lookup(name: str) -> Optional[dict]:
+    """Search Wikipedia, return the best match's title + plain-text extract + thumbnail URL."""
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True,
+                                 headers={"User-Agent": "FightForgeAI/1.0 (https://fightforge.ai; contact@fightforge.ai)"}) as c:
+        # 1. opensearch for canonical title
+        try:
+            r = await c.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={"action": "opensearch", "search": name, "limit": 3, "namespace": 0, "format": "json"},
+            )
+            arr = r.json()
+            titles = arr[1] if len(arr) > 1 else []
+        except Exception:
+            titles = []
+        if not titles:
+            return None
+
+        # Prefer titles that contain "fighter", "boxer", "MMA" hints, else first
+        title = titles[0]
+        for t in titles:
+            low = t.lower()
+            if any(k in low for k in ["boxer", "fighter", "mma", "ufc"]):
+                title = t
+                break
+
+        # 2. summary endpoint — gives extract + thumbnail
+        from urllib.parse import quote
+        try:
+            r2 = await c.get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{quote(title, safe='')}")
+            if r2.status_code != 200:
+                raise RuntimeError("no summary")
+            s = r2.json()
+        except Exception:
+            try:
+                r2 = await c.get(
+                    "https://en.wikipedia.org/w/api.php",
+                    params={"action": "query", "prop": "extracts|pageimages", "exintro": 1,
+                            "explaintext": 1, "piprop": "thumbnail", "pithumbsize": 400,
+                            "titles": title, "format": "json"},
+                )
+                pages = list(r2.json().get("query", {}).get("pages", {}).values())
+                if not pages:
+                    return None
+                p = pages[0]
+                s = {"extract": p.get("extract", ""), "title": p.get("title", title),
+                     "content_urls": {"desktop": {"page": f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}"}},
+                     "thumbnail": p.get("thumbnail") or {}}
+            except Exception:
+                return None
+
+        # 3. Fuller extract for AI parsing
+        try:
+            r3 = await c.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={"action": "query", "prop": "extracts", "explaintext": 1,
+                        "exsectionformat": "plain", "titles": title, "format": "json", "exlimit": 1},
+            )
+            pages = list(r3.json().get("query", {}).get("pages", {}).values())
+            full_extract = pages[0].get("extract", "") if pages else ""
+        except Exception:
+            full_extract = s.get("extract", "")
+
+        return {
+            "title": s.get("title") or title,
+            "extract": full_extract[:7000] if full_extract else s.get("extract", ""),
+            "url": s.get("content_urls", {}).get("desktop", {}).get("page")
+                   or f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}",
+            "thumbnail": s.get("thumbnail", {}).get("source") if isinstance(s.get("thumbnail"), dict) else None,
+        }
+
+
+@api.post("/fighters/enrich", response_model=EnrichOut)
+async def fighters_enrich(payload: EnrichIn, current=Depends(get_current_user)):
+    """Take a fighter name, look up Wikipedia, use Gemini to parse structured Fighter data.
+    Returns a PROPOSED fighter — frontend then confirms via POST /api/fighters to save."""
+    name = (payload.name or "").strip()
+    if len(name) < 2:
+        raise HTTPException(400, "Name too short")
+
+    wiki = await wikipedia_lookup(name)
+    if not wiki or not wiki.get("extract"):
+        raise HTTPException(404, f"No Wikipedia entry found for '{name}'")
+
+    system = (
+        "You convert a Wikipedia article about a combat sports fighter into STRICT JSON. "
+        "Output ONLY the JSON object with this exact schema (no markdown fences, no commentary):\n"
+        '{"name":"...","nickname":"... or null","discipline":"Boxing|MMA|Muay Thai|Kickboxing|Karate|Wrestling",'
+        '"stance":"Orthodox|Southpaw|Switch","height_in":<number>,"reach_in":<number>,'
+        '"weight_lbs":<number>,"record":"W-L-D",'
+        '"speed":<1-100>,"power":<1-100>,"agility":<1-100>,"fight_iq":<1-100>,'
+        '"boxing":<1-100>,"muay_thai":<1-100>,"karate":<1-100>,"wrestling":<1-100>,"bjj":<1-100>,'
+        '"bio":"<2-3 sentence summary>"}\n'
+        "RULES: Convert metric to imperial (cm→in /2.54, kg→lb ×2.205). "
+        "Estimate 1-100 stats based on accomplishments described — be honest, not all 95+. "
+        "If a field is unknown, use a reasonable estimate based on the discipline. "
+        "Record format must be 'W-L-D' (e.g. '24-1-0'). "
+        "Bio: 2-3 punchy sentences, no fluff."
+    )
+
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"enrich-{current['id']}-{uuid.uuid4().hex[:8]}",
+            system_message=system,
+        ).with_model("gemini", "gemini-2.5-flash")
+        resp = await chat.send_message(UserMessage(
+            text=f"Fighter: {wiki['title']}\n\nWikipedia extract:\n{wiki['extract']}\n\nReturn the JSON now."
+        ))
+    except Exception as e:
+        raise HTTPException(500, f"AI enrichment failed: {e}")
+
+    import json as _json
+    txt = (resp if isinstance(resp, str) else str(resp)).strip()
+    txt = re.sub(r"^```(?:json)?", "", txt).strip()
+    txt = re.sub(r"```$", "", txt).strip()
+    try:
+        data = _json.loads(txt)
+    except Exception as e:
+        raise HTTPException(500, f"AI returned malformed JSON: {e}")
+
+    # Fill in id + image_url from wiki thumbnail; clamp stats to 1-100
+    def clamp(v, lo=1, hi=100):
+        try:
+            return max(lo, min(hi, int(v)))
+        except Exception:
+            return 50
+
+    data["id"] = str(uuid.uuid4())
+    data["image_url"] = wiki.get("thumbnail")
+    for k in ["speed", "power", "agility", "fight_iq", "boxing", "muay_thai", "karate", "wrestling", "bjj"]:
+        data[k] = clamp(data.get(k, 50))
+    # Coerce numeric fields
+    for k in ["height_in", "reach_in", "weight_lbs"]:
+        try:
+            data[k] = float(data.get(k) or 0)
+        except Exception:
+            data[k] = 0.0
+    # Make sure record looks like W-L-D
+    if not re.match(r"^\d+-\d+-\d+$", str(data.get("record", ""))):
+        data["record"] = "0-0-0"
+
+    try:
+        proposed = Fighter(**data)
+    except Exception as e:
+        raise HTTPException(500, f"AI data did not match Fighter schema: {e}")
+
+    return EnrichOut(
+        source="wikipedia",
+        wiki_title=wiki["title"],
+        wiki_url=wiki.get("url"),
+        proposed=proposed,
+        raw_extract=wiki["extract"][:600],
+    )
+
+
 # ─────────────────── Videos ───────────────────
 @api.post("/videos", response_model=VideoOut)
 async def create_video(payload: VideoIn, current=Depends(get_current_user)):
