@@ -8,6 +8,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { api, COLORS, Video } from "@/src/api";
+import { YouTubeEmbed, YouTubeEmbedHandle, extractYouTubeId } from "@/src/YouTubeEmbed";
 
 const EVENT_TYPES: { type: string; color: string; icon: any }[] = [
   { type: "jab", color: "#FF3B30", icon: "flash" },
@@ -47,6 +48,11 @@ export default function VideoDetail() {
   const videoUri = video?.video_base64 || null;
   const player = useVideoPlayer(videoUri, (p) => { p.loop = false; });
 
+  // YouTube embed integration
+  const ytId = video?.platform === "youtube" && video.external_url ? extractYouTubeId(video.external_url) : null;
+  const ytRef = useRef<YouTubeEmbedHandle>(null);
+  const [ytDuration, setYtDuration] = useState<number>(0);
+
   useEffect(() => {
     const sub = player?.addListener?.("timeUpdate", (e: any) => {
       setCurrentTime(e.currentTime ?? 0);
@@ -65,12 +71,24 @@ export default function VideoDetail() {
 
   const addMarker = async (type: string) => {
     if (!video) return;
-    const ts = video.video_base64 ? currentTime : elapsed;
+    const ts = videoUri || ytId ? currentTime : elapsed;
     try {
       const updated = await api.addMarker(video.id, { timestamp_sec: ts, event_type: type });
       setVideo(updated);
     } catch (e: any) {
       Alert.alert("Error", e.message);
+    }
+  };
+
+  const seekTo = (sec: number) => {
+    if (ytId && ytRef.current) {
+      ytRef.current.seekTo(sec);
+      setCurrentTime(sec);
+    } else if (videoUri && player) {
+      try { (player as any).currentTime = sec; } catch {}
+      setCurrentTime(sec);
+    } else {
+      setElapsed(sec);
     }
   };
 
@@ -121,6 +139,30 @@ export default function VideoDetail() {
 
         {videoUri ? (
           <VideoView player={player} style={styles.player} contentFit="contain" allowsFullscreen nativeControls />
+        ) : ytId ? (
+          <View>
+            <YouTubeEmbed
+              testID="youtube-embed"
+              videoId={ytId}
+              onReady={(d) => setYtDuration(d)}
+              onTimeUpdate={(t, d) => { setCurrentTime(t); if (d) setYtDuration(d); }}
+            />
+            <View style={styles.ytBar}>
+              <View style={styles.platformPill}>
+                <Text style={styles.platformPillText}>YOUTUBE · IN-APP</Text>
+              </View>
+              <Text style={styles.ytTime}>{currentTime.toFixed(1)}s / {ytDuration ? ytDuration.toFixed(0) + "s" : "—"}</Text>
+              <TouchableOpacity testID="yt-open-external" onPress={() => video.external_url && Linking.openURL(video.external_url)} style={styles.ytExtBtn}>
+                <Ionicons name="open-outline" size={14} color={COLORS.gold} />
+              </TouchableOpacity>
+            </View>
+            {video.ai_fight_metadata && (video.ai_fight_metadata.fighter_a || video.ai_fight_metadata.fighter_b) && (
+              <Text style={styles.aiFightMetaInline}>
+                ⚔ {video.ai_fight_metadata.fighter_a || "?"} vs {video.ai_fight_metadata.fighter_b || "?"}
+                {video.ai_fight_metadata.event ? ` · ${video.ai_fight_metadata.event}` : ""}
+              </Text>
+            )}
+          </View>
         ) : video.external_url ? (
           <View style={styles.externalCard}>
             {video.external_thumbnail_url && (
@@ -216,14 +258,15 @@ export default function VideoDetail() {
         ) : sortedMarkers.map((m) => {
           const ev = EVENT_TYPES.find((e) => e.type === m.event_type);
           return (
-            <View key={m.id} style={styles.markerRow}>
+            <TouchableOpacity key={m.id} testID={`marker-row-${m.id}`} onPress={() => seekTo(m.timestamp_sec)} style={styles.markerRow}>
               <View style={[styles.markerDot, { backgroundColor: ev?.color || COLORS.primary }]} />
               <Text style={styles.markerTime}>{m.timestamp_sec.toFixed(1)}s</Text>
               <Text style={styles.markerType}>{m.event_type.toUpperCase()}</Text>
+              <Ionicons name="play-circle-outline" size={16} color={COLORS.secondary} style={{ marginRight: 8 }} />
               <TouchableOpacity testID={`marker-del-${m.id}`} onPress={() => removeMarker(m.id)}>
                 <Ionicons name="trash-outline" size={16} color={COLORS.textMuted} />
               </TouchableOpacity>
-            </View>
+            </TouchableOpacity>
           );
         })}
 
@@ -280,7 +323,11 @@ const styles = StyleSheet.create({
   platformPillText: { color: "#000", fontSize: 10, fontWeight: "900", letterSpacing: 2 },
   externalTitle: { color: COLORS.text, fontSize: 16, fontWeight: "900", marginTop: 8 },
   aiFightMeta: { color: COLORS.primary, fontSize: 12, marginTop: 6, fontWeight: "700" },
+  aiFightMetaInline: { color: COLORS.primary, fontSize: 11, fontWeight: "700", paddingHorizontal: 12, marginTop: 4 },
   openPlatformBtn: { backgroundColor: COLORS.gold, padding: 12, marginTop: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   openPlatformText: { color: "#000", fontWeight: "900", letterSpacing: 1.5 },
   externalHint: { color: COLORS.textMuted, fontSize: 11, marginTop: 10, lineHeight: 16, fontStyle: "italic" },
+  ytBar: { flexDirection: "row", alignItems: "center", padding: 8, backgroundColor: "#0F0F0F", gap: 10 },
+  ytTime: { color: COLORS.text, fontFamily: Platform.select({ ios: "Menlo", android: "monospace" }), fontSize: 13, flex: 1 },
+  ytExtBtn: { padding: 6, borderWidth: 1, borderColor: COLORS.gold },
 });

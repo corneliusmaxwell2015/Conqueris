@@ -44,5 +44,14 @@ Use Emergent **Publish** button (top-right). Bundle ID `ai.fightforge.app`, vers
 ## Future Enhancements
 - 7-day free trial on PRO/ELITE (currently no trial)
 - Full Stripe webhook signature verification (requires real webhook secret)
-- YouTube iframe playback embedded inside the app with native marker syncing
+- ✅ ~~YouTube iframe playback embedded inside the app with native marker syncing~~ **DELIVERED Phase 4**
 - Wikipedia/SportRadar fighter metadata enrichment for user-added fighters
+- Refactor server.py into routers/ modules (flagged by testing agent)
+
+## Phase 4 — In-App YouTube Playback with Synced Markers (delivered)
+- `react-native-webview` installed; new `YouTubeEmbed` component (`/app/frontend/src/YouTubeEmbed.tsx`) loads the YouTube IFrame Player API inside a WebView (mobile) / iframe (web).
+- 2-way JS bridge: `postMessage` from iframe sends `currentTime` every 500ms back to React Native via `onMessage` / `window.addEventListener('message')`. Commands (`seek`, `play`, `pause`) sent via `injectedJavaScript` (mobile) / `postMessage` (web).
+- Video player route (`/app/frontend/app/video/[id].tsx`) now detects platform=="youtube" + parses video ID via `extractYouTubeId()` regex (supports watch?v=, youtu.be, embed/, shorts/) and renders the embed instead of the "Open in Platform" card.
+- Live `currentTime` indicator above timeline; markers are stamped at the actual YouTube playback time.
+- **Tap any marker row → player seeks to that exact timestamp** in the in-app YouTube player.
+- "Open in YouTube" deep-link still available as a small icon button alongside the embed for users who prefer the native app.
