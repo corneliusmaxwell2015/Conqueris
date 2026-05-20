@@ -71,11 +71,44 @@ export type Video = {
   duration_sec?: number | null;
   source: string;
   youtube_url?: string | null;
+  external_url?: string | null;
+  external_thumbnail_url?: string | null;
+  platform?: string | null;
   thumbnail_base64?: string | null;
   video_base64?: string | null;
   markers: Marker[];
   ai_analysis?: string | null;
+  ai_fight_metadata?: any;
   created_at: string;
+};
+
+export type UrlPreview = {
+  url: string;
+  platform: string;
+  title?: string | null;
+  description?: string | null;
+  thumbnail_url?: string | null;
+  duration_sec?: number | null;
+  site_name?: string | null;
+};
+
+export type FightCampWeek = {
+  week: number;
+  focus: string;
+  monday: string;
+  tuesday: string;
+  wednesday: string;
+  thursday: string;
+  friday: string;
+  saturday: string;
+  sunday: string;
+};
+
+export type FightCamp = {
+  id: string;
+  weeks: number;
+  plan: FightCampWeek[];
+  raw_text: string;
 };
 
 export type FightResult = {
@@ -201,6 +234,35 @@ export const api = {
     req<{ session_id: string; status: string; payment_status: string; tier_applied: boolean; user: User }>(
       `/billing/checkout/${session_id}`,
     ),
+
+  // Google OAuth
+  googleAuth: (session_token: string) =>
+    req<{ token: string; user: User }>("/auth/google", {
+      method: "POST",
+      body: JSON.stringify({ session_token }),
+    }),
+
+  // URL importer
+  urlPreview: (url: string) =>
+    req<UrlPreview>("/videos/url-preview", { method: "POST", body: JSON.stringify({ url }) }),
+  importUrl: (url: string, enrich_ai = true) =>
+    req<Video>("/videos/import-url", {
+      method: "POST",
+      body: JSON.stringify({ url, enrich_ai }),
+    }),
+
+  // AI: body comp + camp
+  bodyComposition: (photo_base64: string, notes?: string) =>
+    req<{ analysis: string; estimated_body_fat?: string }>("/ai/body-composition", {
+      method: "POST",
+      body: JSON.stringify({ photo_base64, notes }),
+    }),
+  generateCamp: (opponent_description: string, target_fighter_id?: string, weeks = 6, fight_date?: string) =>
+    req<FightCamp>("/fight-camp/generate", {
+      method: "POST",
+      body: JSON.stringify({ opponent_description, target_fighter_id, weeks, fight_date }),
+    }),
+  getCamp: () => req<FightCamp | null>("/fight-camp"),
 };
 
 export const SENSEI_AVATAR =

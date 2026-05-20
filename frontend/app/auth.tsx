@@ -11,20 +11,64 @@ import {
   ScrollView,
   Alert,
   ActivityIndicator,
+  Linking,
 } from "react-native";
+import * as WebBrowser from "expo-web-browser";
+import * as ExpoLinking from "expo-linking";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/src/auth";
 import { COLORS } from "@/src/api";
 import { LinearGradient } from "expo-linear-gradient";
+import { Ionicons } from "@expo/vector-icons";
 
 export default function AuthScreen() {
   const router = useRouter();
-  const { login, register } = useAuth();
+  const { login, register, loginWithGoogleSession } = useAuth();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  const continueWithGoogle = async () => {
+    setGoogleBusy(true);
+    try {
+      let redirectUrl: string;
+      if (Platform.OS === "web") {
+        redirectUrl = window.location.origin + "/";
+        window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+        return; // browser navigates away
+      } else {
+        redirectUrl = ExpoLinking.createURL("auth");
+        const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+        const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
+        if (result.type === "success" && result.url) {
+          const m = result.url.match(/session_id=([^&]+)/);
+          if (m) {
+            // Verify with Emergent then exchange
+            const r = await fetch(
+              "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+              { headers: { "X-Session-ID": m[1] } },
+            );
+            if (r.ok) {
+              const data = await r.json();
+              if (data.session_token) {
+                await loginWithGoogleSession(data.session_token);
+                router.replace("/(tabs)");
+                return;
+              }
+            }
+            Alert.alert("Google login failed", "Could not exchange session");
+          }
+        }
+      }
+    } catch (e: any) {
+      Alert.alert("Google error", e.message || "Could not complete sign-in");
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
 
   const submit = async () => {
     if (!email || !password || (mode === "register" && !displayName)) {
@@ -143,4 +187,9 @@ const styles = StyleSheet.create({
   primaryBtnText: { color: "#fff", fontWeight: "900", letterSpacing: 2, fontSize: 14 },
   toggleBtn: { padding: 12, alignItems: "center", marginTop: 8 },
   toggleText: { color: COLORS.textMuted, fontSize: 13 },
+  dividerRow: { flexDirection: "row", alignItems: "center", marginVertical: 14 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: COLORS.border },
+  dividerText: { color: COLORS.textMuted, fontSize: 11, marginHorizontal: 8, letterSpacing: 2, fontWeight: "700" },
+  googleBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, padding: 14, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surfaceElevated },
+  googleBtnText: { color: COLORS.text, fontWeight: "900", letterSpacing: 2, fontSize: 13 },
 });

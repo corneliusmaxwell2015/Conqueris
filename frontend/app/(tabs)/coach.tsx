@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useRouter } from "expo-router";
 import {
   View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView,
   ActivityIndicator, KeyboardAvoidingView, Platform, FlatList, Image,
@@ -8,6 +9,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { api, COLORS, Fighter, SENSEI_AVATAR } from "@/src/api";
 
 export default function CoachTab() {
+  const router = useRouter();
   const [fighters, setFighters] = useState<Fighter[]>([]);
   const [selected, setSelected] = useState<Fighter | null>(null);
   const [extra, setExtra] = useState("");
@@ -47,6 +49,10 @@ export default function CoachTab() {
               <Text style={styles.title}>AI SENSEI COPILOT</Text>
               <Text style={styles.sub}>Synthesize a custom counter-style for your opponent</Text>
             </View>
+            <TouchableOpacity testID="forge-lab-btn" onPress={() => router.push("/forge")} style={styles.labBtn}>
+              <Ionicons name="flame" size={14} color="#000" />
+              <Text style={styles.labBtnText}>FORGE LAB</Text>
+            </TouchableOpacity>
           </View>
 
           <Text style={styles.sectionLabel}>1 · SELECT OPPONENT FROM DB</Text>
@@ -156,4 +162,6 @@ const styles = StyleSheet.create({
   outputHeaderRow: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
   outputAvatar: { width: 36, height: 50, borderWidth: 1, borderColor: COLORS.primary },
   outputBy: { color: COLORS.primary, fontSize: 10, fontWeight: "900", letterSpacing: 2 },
+  labBtn: { flexDirection: "row", alignItems: "center", backgroundColor: COLORS.gold, paddingHorizontal: 10, paddingVertical: 6, gap: 4 },
+  labBtnText: { color: "#000", fontSize: 10, fontWeight: "900", letterSpacing: 1.5 },
 });

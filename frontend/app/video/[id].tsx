@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator,
+  Image, Linking, Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -120,6 +121,33 @@ export default function VideoDetail() {
 
         {videoUri ? (
           <VideoView player={player} style={styles.player} contentFit="contain" allowsFullscreen nativeControls />
+        ) : video.external_url ? (
+          <View style={styles.externalCard}>
+            {video.external_thumbnail_url && (
+              <Image source={{ uri: video.external_thumbnail_url }} style={styles.externalThumb} />
+            )}
+            <View style={styles.platformPill}>
+              <Text style={styles.platformPillText}>{(video.platform || "URL").toUpperCase()}</Text>
+            </View>
+            <Text style={styles.externalTitle} numberOfLines={2}>{video.title}</Text>
+            {video.ai_fight_metadata && (video.ai_fight_metadata.fighter_a || video.ai_fight_metadata.fighter_b) && (
+              <Text style={styles.aiFightMeta}>
+                ⚔ {video.ai_fight_metadata.fighter_a || "?"} vs {video.ai_fight_metadata.fighter_b || "?"}
+                {video.ai_fight_metadata.event ? ` · ${video.ai_fight_metadata.event}` : ""}
+              </Text>
+            )}
+            <TouchableOpacity
+              testID="open-platform-btn"
+              style={styles.openPlatformBtn}
+              onPress={() => video.external_url && Linking.openURL(video.external_url)}
+            >
+              <Ionicons name="open-outline" size={18} color="#000" />
+              <Text style={styles.openPlatformText}>OPEN IN {(video.platform || "PLATFORM").toUpperCase()}</Text>
+            </TouchableOpacity>
+            <Text style={styles.externalHint}>
+              Watch the fight in the official app, then tap event markers below — they sync via stopwatch.
+            </Text>
+          </View>
         ) : (
           <View style={[styles.player, styles.playerEmpty]}>
             <Ionicons name="film-outline" size={48} color={COLORS.textMuted} />
@@ -246,4 +274,13 @@ const styles = StyleSheet.create({
   aiOutput: { backgroundColor: COLORS.surface, borderColor: COLORS.secondary, borderWidth: 1, padding: 14, marginTop: 12 },
   aiOutputTitle: { color: COLORS.secondary, fontSize: 12, fontWeight: "900", letterSpacing: 2, marginBottom: 8 },
   aiOutputText: { color: COLORS.text, fontSize: 13, lineHeight: 20 },
+  externalCard: { backgroundColor: COLORS.surface, padding: 16, marginHorizontal: 12, borderWidth: 1, borderColor: COLORS.gold },
+  externalThumb: { width: "100%", height: 180, marginBottom: 12, resizeMode: "cover" as any },
+  platformPill: { alignSelf: "flex-start", backgroundColor: COLORS.gold, paddingHorizontal: 10, paddingVertical: 4 },
+  platformPillText: { color: "#000", fontSize: 10, fontWeight: "900", letterSpacing: 2 },
+  externalTitle: { color: COLORS.text, fontSize: 16, fontWeight: "900", marginTop: 8 },
+  aiFightMeta: { color: COLORS.primary, fontSize: 12, marginTop: 6, fontWeight: "700" },
+  openPlatformBtn: { backgroundColor: COLORS.gold, padding: 12, marginTop: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  openPlatformText: { color: "#000", fontWeight: "900", letterSpacing: 1.5 },
+  externalHint: { color: COLORS.textMuted, fontSize: 11, marginTop: 10, lineHeight: 16, fontStyle: "italic" },
 });

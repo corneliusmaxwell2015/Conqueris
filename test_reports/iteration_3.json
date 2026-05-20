@@ -1,0 +1,40 @@
+{
+  "summary": "FightForge AI Phase 3 backend testing — 25/25 PASS (100%). Covered: Google OAuth (/api/auth/google), URL importer (preview + import-url for YouTube/ESPN/UFC/Paramount+/DAZN), ELITE tier gating for /api/ai/body-composition and /api/fight-camp/generate, unauthenticated 401 checks, and regression spot-checks (auth, fighters, videos, billing, style-coach). Backend logs confirm both ELITE-gated AI endpoints returned 200 OK after manual mongo tier upgrade (LlmChat with gemini-2.5-pro completed successfully).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_phase3.py",
+    "/app/test_reports/pytest/phase3_results.xml"
+  ],
+  "action_items": [
+    "No Phase 3 action items — all 25 tests pass. Carry over from iter_2: emergentintegrations Stripe proxy retrieve still returns 404 for newly-created sessions (GET /api/billing/checkout/{session_id} → 502). Unchanged in this phase.",
+    "Code-review: server.py is now 1247 lines — well past the 700-line guideline. Strongly recommend main agent split into routers/ (auth, videos, ai, billing, fight_camp, url_import).",
+    "Minor: detect_platform() emits lower-case keys with special chars (e.g., 'paramount+', 'ufc fight pass', 'twitter/x') — fine for storage but tests must compare verbatim; consider exposing a stable enum/slug (e.g., 'paramount_plus', 'ufc_fight_pass') to make frontend rendering / icon-mapping cleaner.",
+    "Minor: import_url() copies preview.source to 'youtube' or 'url' but loses 'espn'/'ufc fight pass' etc. — platform field carries that info; just note that VideoIn.source Literal does not include the rich platform set, so 'url' is the catch-all (working as designed)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1247 lines — split into routers (auth, videos, ai/style-coach, ai/body-comp, ai/video-analyze, fight-camp, billing, url-import). Recommend pulling all Phase 3 helpers (PLATFORM_PATTERNS, detect_platform, extract_og_meta, require_tier) into a /app/backend/services/ module.",
+    "url_preview/import_url scrape OG meta via regex from arbitrary HTML — works fine but is brittle. Consider beautifulsoup4 or selectolax for robustness, and add a per-host timeout/size guard (currently 12s + no max content length).",
+    "import_url returns 200 even when the AI fight-id enrichment fails silently (ai_meta=None) — good defensive behaviour, but consider surfacing 'ai_enriched: false' in response so the frontend can show a 'tap to retry' affordance.",
+    "auth_google upserts on email — if a user originally registered via email+password later signs in with Google, password_hash stays intact. OK, but log/audit auth_provider switches for future security.",
+    "require_tier() duplicates the tier-expiry logic already inside user_to_out() and billing_status() — extract a single resolve_effective_tier(user) helper.",
+    "Fight-camp endpoint upserts on user_id (one camp per user) — by design; document this so frontend doesn't try to maintain a list. GET /fight-camp returns the latest only."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_phase3.py (NEW — 25 Phase 3 tests, pytest)"
+  ],
+  "success_rate": {"backend": "100% (25/25)", "frontend": "N/A — backend-only request"},
+  "seed_data_creation": "Re-uses smoke@test.com / pass1234. Test resets user tier to 'free' at session start and toggles to 'elite' (expires_at now+30d) inside TestEliteAccess fixture, then reverts to 'free' on teardown. One YouTube import video created and cleaned up via mongo.videos.delete_one. No persistent test data left behind in users/fight_camps (fight_camps.delete_many on null-check test).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Re-run: `cd /app/backend && python -m pytest tests/test_phase3.py -v`. Phase 3 endpoints validated: POST /api/auth/google (401 on invalid token), POST /api/videos/url-preview (oEmbed for YouTube + OG scrape for others + 400 invalid URL), POST /api/videos/import-url (creates Video with external_url+platform, returns VideoOut, appears in GET /api/videos), POST /api/ai/body-composition (402 free / 200 elite after mongo tier upgrade), POST /api/fight-camp/generate (402 free / 200 elite — real gemini-2.5-pro JSON plan returned), GET /api/fight-camp (null on no camp). All 4 unauthenticated checks return 401 correctly. Backend test infra: pymongo direct connection via MONGO_URL+DB_NAME from /app/backend/.env, BASE_URL from EXPO_PUBLIC_BACKEND_URL.",
+  "rca_of_issue": "N/A — no failures to RCA. Note: iteration_2's Stripe-proxy retrieve 404 bug is still present (verified in backend logs during this run) but is OUT OF SCOPE for Phase 3 review; carried forward as an open action item for the main agent / Emergent platform support."
+}

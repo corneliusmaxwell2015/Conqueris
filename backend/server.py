@@ -12,6 +12,8 @@ import uuid
 import jwt
 import bcrypt
 import base64
+import re
+import httpx
 from pathlib import Path
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional, Literal
@@ -133,10 +135,13 @@ class VideoIn(BaseModel):
     title: str
     description: Optional[str] = None
     duration_sec: Optional[float] = None
-    source: Literal["camera", "upload", "youtube"] = "camera"
-    video_base64: Optional[str] = None  # data URI or raw base64 (kept small)
+    source: Literal["camera", "upload", "youtube", "url"] = "camera"
+    video_base64: Optional[str] = None
     thumbnail_base64: Optional[str] = None
     youtube_url: Optional[str] = None
+    external_url: Optional[str] = None
+    external_thumbnail_url: Optional[str] = None
+    platform: Optional[str] = None
 
 
 class VideoOut(BaseModel):
@@ -147,10 +152,14 @@ class VideoOut(BaseModel):
     duration_sec: Optional[float] = None
     source: str
     youtube_url: Optional[str] = None
+    external_url: Optional[str] = None
+    external_thumbnail_url: Optional[str] = None
+    platform: Optional[str] = None
     thumbnail_base64: Optional[str] = None
     video_base64: Optional[str] = None
     markers: List[StrikeMarker] = []
     ai_analysis: Optional[str] = None
+    ai_fight_metadata: Optional[dict] = None
     created_at: str
 
 
@@ -349,10 +358,14 @@ async def create_video(payload: VideoIn, current=Depends(get_current_user)):
         "duration_sec": payload.duration_sec,
         "source": payload.source,
         "youtube_url": payload.youtube_url,
+        "external_url": payload.external_url,
+        "external_thumbnail_url": payload.external_thumbnail_url,
+        "platform": payload.platform,
         "thumbnail_base64": payload.thumbnail_base64,
         "video_base64": payload.video_base64,
         "markers": [],
         "ai_analysis": None,
+        "ai_fight_metadata": None,
         "created_at": now_iso(),
     }
     await db.videos.insert_one(doc)
@@ -752,6 +765,393 @@ async def billing_restore(current=Depends(get_current_user)):
     ).to_list(20)
     # Just return status — full sync requires request context for stripe_client; users can hit the per-session endpoint
     return await billing_status(current=current)
+
+
+# ─────────────────── Auth: Google OAuth (via Emergent session API) ───────────────────
+class GoogleAuthIn(BaseModel):
+    session_token: str
+
+
+@api.post("/auth/google", response_model=AuthOut)
+async def auth_google(payload: GoogleAuthIn):
+    """Exchange Emergent session_token for our JWT. Verifies with Emergent's session-data API,
+    upserts user by email, returns our JWT for the rest of the app."""
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as c:
+            r = await c.get(
+                "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+                headers={"X-Session-ID": payload.session_token},
+            )
+        if r.status_code != 200:
+            raise HTTPException(401, f"Invalid Google session: {r.text[:200]}")
+        data = r.json()
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(502, f"Google session verification failed: {e}")
+
+    email = (data.get("email") or "").lower().strip()
+    if not email:
+        raise HTTPException(401, "Google session missing email")
+    name = data.get("name") or email.split("@")[0]
+
+    user = await db.users.find_one({"email": email})
+    if not user:
+        uid = str(uuid.uuid4())
+        user = {
+            "id": uid,
+            "email": email,
+            "password_hash": "",  # google-only account
+            "display_name": name,
+            "current_weight_lbs": None,
+            "target_weight_lbs": None,
+            "height_in": None,
+            "reach_in": None,
+            "stance": None,
+            "tier": "free",
+            "tier_expires_at": None,
+            "created_at": now_iso(),
+            "auth_provider": "google",
+        }
+        await db.users.insert_one(user)
+    return AuthOut(token=make_token(user["id"]), user=user_to_out(user))
+
+
+# ─────────────────── Video URL Importer ───────────────────
+PLATFORM_PATTERNS = {
+    "youtube": [r"youtube\.com", r"youtu\.be"],
+    "espn": [r"espn\.com", r"watch\.espn\.com"],
+    "paramount+": [r"paramountplus\.com", r"cbs\.com"],
+    "ufc fight pass": [r"ufcfightpass\.com"],
+    "dazn": [r"dazn\.com"],
+    "vimeo": [r"vimeo\.com"],
+    "twitch": [r"twitch\.tv"],
+    "twitter/x": [r"twitter\.com", r"x\.com"],
+    "instagram": [r"instagram\.com"],
+    "tiktok": [r"tiktok\.com"],
+    "facebook": [r"facebook\.com", r"fb\.watch"],
+}
+
+
+def detect_platform(url: str) -> str:
+    u = url.lower()
+    for name, patterns in PLATFORM_PATTERNS.items():
+        if any(re.search(p, u) for p in patterns):
+            return name
+    return "other"
+
+
+def extract_og_meta(html: str) -> dict:
+    """Lightweight OG/Twitter meta extractor."""
+    def pick(prop: str) -> Optional[str]:
+        m = re.search(
+            rf'<meta[^>]+(?:property|name)\s*=\s*["\']{re.escape(prop)}["\'][^>]+content\s*=\s*["\']([^"\']+)["\']',
+            html, re.IGNORECASE,
+        )
+        if m:
+            return m.group(1)
+        m = re.search(
+            rf'<meta[^>]+content\s*=\s*["\']([^"\']+)["\'][^>]+(?:property|name)\s*=\s*["\']{re.escape(prop)}["\']',
+            html, re.IGNORECASE,
+        )
+        return m.group(1) if m else None
+
+    title = pick("og:title") or pick("twitter:title")
+    if not title:
+        m = re.search(r"<title>([^<]+)</title>", html, re.IGNORECASE)
+        title = m.group(1).strip() if m else None
+    return {
+        "title": title,
+        "description": pick("og:description") or pick("twitter:description") or pick("description"),
+        "image": pick("og:image") or pick("twitter:image"),
+        "site_name": pick("og:site_name"),
+        "video_url": pick("og:video") or pick("og:video:url") or pick("og:video:secure_url"),
+        "duration": pick("og:video:duration") or pick("video:duration"),
+        "author": pick("article:author") or pick("twitter:creator"),
+    }
+
+
+class UrlImportIn(BaseModel):
+    url: str
+    enrich_ai: bool = True
+
+
+class UrlImportPreview(BaseModel):
+    url: str
+    platform: str
+    title: Optional[str] = None
+    description: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    duration_sec: Optional[float] = None
+    site_name: Optional[str] = None
+
+
+@api.post("/videos/url-preview", response_model=UrlImportPreview)
+async def url_preview(payload: UrlImportIn, current=Depends(get_current_user)):
+    url = payload.url.strip()
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(400, "Invalid URL")
+    platform = detect_platform(url)
+    title = desc = thumb = site = None
+    duration = None
+
+    # YouTube oEmbed (more reliable than scraping)
+    if platform == "youtube":
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as c:
+                r = await c.get(
+                    "https://www.youtube.com/oembed",
+                    params={"url": url, "format": "json"},
+                )
+            if r.status_code == 200:
+                d = r.json()
+                title = d.get("title")
+                thumb = d.get("thumbnail_url")
+                site = d.get("provider_name") or "YouTube"
+        except Exception as e:
+            log.info(f"yt oembed fail: {e}")
+
+    # Generic OG scrape fallback
+    if not title:
+        try:
+            async with httpx.AsyncClient(
+                timeout=12.0, follow_redirects=True,
+                headers={"User-Agent": "Mozilla/5.0 FightForgeBot/1.0"},
+            ) as c:
+                r = await c.get(url)
+            if r.status_code == 200 and r.text:
+                og = extract_og_meta(r.text)
+                title = title or og.get("title")
+                desc = og.get("description")
+                thumb = thumb or og.get("image")
+                site = site or og.get("site_name") or platform.title()
+                if og.get("duration"):
+                    try:
+                        duration = float(og["duration"])
+                    except Exception:
+                        pass
+        except Exception as e:
+            log.info(f"og scrape fail: {e}")
+
+    return UrlImportPreview(
+        url=url, platform=platform, title=title, description=desc,
+        thumbnail_url=thumb, duration_sec=duration, site_name=site,
+    )
+
+
+@api.post("/videos/import-url", response_model=VideoOut)
+async def import_url(payload: UrlImportIn, current=Depends(get_current_user)):
+    preview = await url_preview(payload, current)
+    vid = str(uuid.uuid4())
+    title = preview.title or f"{preview.platform.title()} clip"
+
+    ai_meta = None
+    if payload.enrich_ai and preview.title:
+        try:
+            chat = LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=f"fightid-{current['id']}-{uuid.uuid4().hex[:8]}",
+                system_message=(
+                    "You identify combat sports fights from a URL's title/description. "
+                    "Return STRICT compact JSON with keys: fighter_a, fighter_b, event, "
+                    "weight_class, date, discipline (Boxing/MMA/Muay Thai/Kickboxing), result_summary. "
+                    "Use null for unknown fields. Output ONLY the JSON object."
+                ),
+            ).with_model("gemini", "gemini-2.5-flash")
+            txt = await chat.send_message(UserMessage(
+                text=f"URL: {preview.url}\nPlatform: {preview.platform}\nTitle: {preview.title}\nDescription: {preview.description or ''}"
+            ))
+            import json as _json
+            t = (txt if isinstance(txt, str) else str(txt)).strip()
+            t = re.sub(r"^```(?:json)?", "", t).strip()
+            t = re.sub(r"```$", "", t).strip()
+            ai_meta = _json.loads(t)
+        except Exception as e:
+            log.info(f"ai fight enrichment failed: {e}")
+            ai_meta = None
+
+    doc = {
+        "id": vid,
+        "user_id": current["id"],
+        "title": title,
+        "description": preview.description,
+        "duration_sec": preview.duration_sec,
+        "source": "youtube" if preview.platform == "youtube" else "url",
+        "youtube_url": preview.url if preview.platform == "youtube" else None,
+        "external_url": preview.url,
+        "external_thumbnail_url": preview.thumbnail_url,
+        "platform": preview.platform,
+        "thumbnail_base64": None,
+        "video_base64": None,
+        "markers": [],
+        "ai_analysis": None,
+        "ai_fight_metadata": ai_meta,
+        "created_at": now_iso(),
+    }
+    await db.videos.insert_one(doc)
+    return VideoOut(**{k: v for k, v in doc.items() if k != "_id"})
+
+
+# ─────────────────── AI: Body Composition (ELITE) ───────────────────
+def require_tier(current: dict, min_tier: str):
+    order = ["free", "pro", "elite"]
+    user_tier = current.get("tier") or "free"
+    exp = current.get("tier_expires_at")
+    if user_tier != "free" and exp:
+        try:
+            if datetime.fromisoformat(exp.replace("Z", "+00:00")) < datetime.now(timezone.utc):
+                user_tier = "free"
+        except Exception:
+            pass
+    if order.index(user_tier) < order.index(min_tier):
+        raise HTTPException(402, f"Requires {min_tier.upper()} tier. Upgrade in the app.")
+
+
+class BodyCompIn(BaseModel):
+    photo_base64: str
+    notes: Optional[str] = None
+
+
+class BodyCompOut(BaseModel):
+    analysis: str
+    estimated_body_fat: Optional[str] = None
+
+
+@api.post("/ai/body-composition", response_model=BodyCompOut)
+async def body_composition(payload: BodyCompIn, current=Depends(get_current_user)):
+    require_tier(current, "elite")
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"bodycomp-{current['id']}-{uuid.uuid4().hex[:8]}",
+            system_message=(
+                "You are a fight conditioning coach analyzing a fighter progress photo. "
+                "Provide a tactful, motivating analysis: estimated body-fat range (e.g. '14-17%'), "
+                "visible muscle development per region (shoulders, chest, core, legs), posture, "
+                "areas for fight-camp focus, and 3 actionable suggestions. Be respectful and avoid medical claims."
+            ),
+        ).with_model("gemini", "gemini-2.5-pro")
+        raw = payload.photo_base64.split(",", 1)[-1]
+        img = ImageContent(image_base64=raw)
+        resp = await chat.send_message(UserMessage(
+            text=f"Notes: {payload.notes or 'n/a'}\nAnalyze the body composition photo.",
+            file_contents=[img],
+        ))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"AI error: {e}")
+
+    text = resp if isinstance(resp, str) else str(resp)
+    m = re.search(r"(\d{1,2}\s*[-–to]+\s*\d{1,2}\s*%)", text)
+    return BodyCompOut(analysis=text, estimated_body_fat=m.group(1) if m else None)
+
+
+# ─────────────────── AI: 6-Week Fight Camp (ELITE) ───────────────────
+class FightCampIn(BaseModel):
+    opponent_description: str
+    target_fighter_id: Optional[str] = None
+    weeks: int = 6
+    fight_date: Optional[str] = None
+
+
+class FightCampWeek(BaseModel):
+    week: int
+    focus: str
+    monday: str
+    tuesday: str
+    wednesday: str
+    thursday: str
+    friday: str
+    saturday: str
+    sunday: str
+
+
+class FightCampOut(BaseModel):
+    id: str
+    weeks: int
+    plan: List[FightCampWeek]
+    raw_text: str
+
+
+@api.post("/fight-camp/generate", response_model=FightCampOut)
+async def generate_fight_camp(payload: FightCampIn, current=Depends(get_current_user)):
+    require_tier(current, "elite")
+
+    opp_block = payload.opponent_description
+    if payload.target_fighter_id:
+        opp = await db.fighters.find_one({"id": payload.target_fighter_id}, {"_id": 0})
+        if opp:
+            opp_block = (
+                f"{opp['name']} - {opp['discipline']}, {opp['stance']}, "
+                f"Speed {opp['speed']} Power {opp['power']} IQ {opp['fight_iq']}. "
+                f"Bio: {opp['bio']}\nExtra: {payload.opponent_description}"
+            )
+
+    user_block = (
+        f"Stance: {current.get('stance') or 'unknown'} | Height: {current.get('height_in') or '?'}in | "
+        f"Reach: {current.get('reach_in') or '?'}in | Weight: {current.get('current_weight_lbs') or '?'}lbs | "
+        f"Target: {current.get('target_weight_lbs') or '?'}lbs"
+    )
+
+    system = (
+        f"You are a championship-level fight camp architect. Build a tactical {payload.weeks}-week "
+        "fight camp plan tailored to this user vs this opponent. Output STRICT JSON only with this schema: "
+        '{"plan":[{"week":1,"focus":"...","monday":"...","tuesday":"...","wednesday":"...",'
+        '"thursday":"...","friday":"...","saturday":"...","sunday":"..."}]} '
+        "Each day must be a single concise sentence (≤140 chars) describing the session: drill type, "
+        "intensity, rounds, and purpose. Weeks should progress: base → strength → sparring sharpening → "
+        "tactical specificity → fight simulation → taper. Output ONLY the JSON object."
+    )
+
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"camp-{current['id']}-{uuid.uuid4().hex[:8]}",
+            system_message=system,
+        ).with_model("gemini", "gemini-2.5-pro")
+        resp = await chat.send_message(UserMessage(
+            text=f"USER:\n{user_block}\n\nOPPONENT:\n{opp_block}\n\nFight date: {payload.fight_date or 'TBD'}\nGenerate the plan."
+        ))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"AI error: {e}")
+
+    text = resp if isinstance(resp, str) else str(resp)
+    import json as _json
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?", "", t).strip()
+    t = re.sub(r"```$", "", t).strip()
+    try:
+        data = _json.loads(t)
+        weeks_list = [FightCampWeek(**w) for w in data.get("plan", [])]
+    except Exception:
+        weeks_list = []
+
+    cid = str(uuid.uuid4())
+    doc = {
+        "id": cid,
+        "user_id": current["id"],
+        "weeks": payload.weeks,
+        "plan": [w.dict() for w in weeks_list],
+        "raw_text": text,
+        "opponent_description": payload.opponent_description,
+        "target_fighter_id": payload.target_fighter_id,
+        "fight_date": payload.fight_date,
+        "created_at": now_iso(),
+    }
+    await db.fight_camps.update_one({"user_id": current["id"]}, {"$set": doc}, upsert=True)
+    return FightCampOut(id=cid, weeks=payload.weeks, plan=weeks_list, raw_text=text)
+
+
+@api.get("/fight-camp", response_model=Optional[FightCampOut])
+async def get_fight_camp(current=Depends(get_current_user)):
+    doc = await db.fight_camps.find_one({"user_id": current["id"]}, {"_id": 0})
+    if not doc:
+        return None
+    weeks_list = [FightCampWeek(**w) for w in doc.get("plan", [])]
+    return FightCampOut(id=doc["id"], weeks=doc["weeks"], plan=weeks_list, raw_text=doc.get("raw_text", ""))
 
 
 # ─────────────────── Seed fighters ───────────────────

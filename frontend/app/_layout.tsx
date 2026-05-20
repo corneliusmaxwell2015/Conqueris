@@ -15,6 +15,7 @@ export default function RootLayout() {
           <Stack.Screen name="fighter/[id]" />
           <Stack.Screen name="video/[id]" />
           <Stack.Screen name="paywall" options={{ presentation: "modal" }} />
+          <Stack.Screen name="forge" />
         </Stack>
       </AuthProvider>
     </SafeAreaProvider>
