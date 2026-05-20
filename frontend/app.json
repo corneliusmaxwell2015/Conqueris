@@ -8,8 +8,12 @@
     "scheme": "fightforge",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
+    "description": "FightForge AI is your personal AI fight coach. Record fight footage, mark strike events on a timeline, browse legendary fighters, and let our Sensei copilot synthesize a custom counter-style for your next opponent. Track your transformation journey, log fight results, and train smarter.",
+    "primaryColor": "#FF3B30",
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "ai.fightforge.app",
+      "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Record fight footage for AI analysis",
         "NSMicrophoneUsageDescription": "Capture fight audio for analysis",
@@ -17,6 +21,8 @@
       }
     },
     "android": {
+      "package": "ai.fightforge.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000"
@@ -58,7 +64,8 @@
           "photosPermission": "Upload fight videos and progress photos"
         }
       ],
-      "expo-video"
+      "expo-video",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

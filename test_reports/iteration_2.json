@@ -1,0 +1,44 @@
+{
+  "summary": "FightForge AI billing (Stripe via emergentintegrations) — pytest suite of 15 tests covering /api/billing/status, /api/billing/checkout (pro $14.99 / elite $39.99 / invalid 422 / unauthorized 401), /api/billing/checkout/{session_id}, /api/billing/webhook, User model tier serialization, db.payments persistence (verified directly via Mongo), and regression spot-checks (root, fighters, /auth/me). 14/15 PASS, 1 xfail = KNOWN integration bug: emergentintegrations proxy returns 404 'No such checkout.session' on retrieve for sessions it just created (502 surfaced to client).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/billing/checkout/{session_id}", "issue": "Returns 502 'Stripe lookup failed: No such checkout.session' for EVERY session, even immediately after a successful create. Backend logs confirm: POST .../checkout/sessions => 200 (session created), then GET .../checkout/sessions/{sid} => 404 from Stripe via the same proxy URL. Tested with 0s, 1s, 3s, 5s delays — never resolves. emergentintegrations library configures stripe.api_base=https://integrations.emergentagent.com/stripe for both create and retrieve when sk_test_emergent is used, so the proxy itself appears to fail on retrieval (likely the proxy uses a different upstream Stripe account/key for retrieve, or retrieve is not supported on the integration proxy in test mode). Impact: frontend cannot poll for payment completion after Stripe redirect → tier never gets applied via the polling path. Webhook path may still work but it is not validated end-to-end without a real Stripe-completed payment.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/billing/checkout", "issue": "Invalid tier returns 422 (Pydantic Literal validation) rather than the explicit 400 in the route code — the Literal['pro','elite'] in BillingCheckoutIn rejects 'invalid' before the route body executes. Acceptable behaviour but spec said 400; consider widening tier to str + custom validation if 400 strictness is required."},
+      {"endpoint": "GET /api/billing/checkout/{session_id}", "issue": "When the session is unknown to the user (no db.payments record) the route still calls Stripe FIRST (and fails 502) instead of checking ownership first and returning 404. Reorder: lookup payment_doc first, return 404, then call Stripe."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_billing.py",
+    "/app/test_reports/pytest/billing_results.xml"
+  ],
+  "action_items": [
+    "HIGH PRIORITY: Investigate why emergentintegrations Stripe proxy returns 404 on session retrieval for sessions it just created. Recommend main agent web_search 'emergentintegrations stripe get_checkout_status no such checkout.session 2026' OR contact Emergent platform support. Possible workaround: rely on POST /api/billing/webhook for tier activation (webhook handler is implemented and decoder is reachable — confirmed by 400 on empty body). The polling endpoint GET /api/billing/checkout/{session_id} is unusable until the proxy issue is resolved.",
+    "Reorder /api/billing/checkout/{session_id}: check db.payments ownership BEFORE calling Stripe so unowned sessions return 404 instead of 502.",
+    "Verify webhook end-to-end once a real Stripe test payment can be completed (cannot be validated without a Stripe-completed checkout).",
+    "Optional: change BillingCheckoutIn.tier from Literal to str + custom validator so the explicit `raise HTTPException(400, 'Invalid tier')` path is actually reached."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 829 lines — exceeds the 700-line guideline. Strongly recommend splitting into routers/auth.py, routers/videos.py, routers/ai.py, routers/billing.py.",
+    "stripe_client() is instantiated per-request and mutates stripe.api_key / stripe.api_base as module-level globals — in a concurrent ASGI process this is a subtle race-condition risk if multiple keys are ever in play (currently single key, so OK).",
+    "billing_restore endpoint is a no-op stub — it returns billing_status without actually re-checking any pending payments against Stripe (the comment even says so). Either implement or remove.",
+    "BillingStatusOut.pricing is typed as plain dict — consider a Pydantic model for type-safety on the client.",
+    "tier_expires_at is stored as ISO string; comparisons rely on string parsing in user_to_out and billing_status — fine, but a stored datetime would be cleaner."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_billing.py (new — 15 billing tests)"
+  ],
+  "success_rate": {"backend": "93% (14/15 pass, 1 xfail = known integration bug)", "frontend": "N/A — backend-only request"},
+  "seed_data_creation": "Reuses smoke@test.com / pass1234. One ephemeral TEST_billing_<uuid>@test.com user created per run to verify fresh tier=free. Multiple pending db.payments records created during checkout testing (cleanup not enforced — harmless test data).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Re-run: `cd /app/backend && python -m pytest tests/test_billing.py -v`. The xfailed test (TestCheckoutStatus::test_status_returns_payload) will keep failing until the emergentintegrations Stripe proxy retrieval bug is resolved. To re-validate after a fix, change @pytest.mark.xfail to @pytest.mark.skip(reason=...) or remove the marker. Public URL https://combat-recorder.preview.emergentagent.com works identically to localhost:8001 — both routed to the same backend.",
+  "rca_of_issue": "ROOT CAUSE (GET /api/billing/checkout/{session_id} → 502): emergentintegrations.payments.stripe.checkout.StripeCheckout sets `stripe.api_base = 'https://integrations.emergentagent.com/stripe'` when API key is 'sk_test_emergent'. Both `create_checkout_session` (POST) and `get_checkout_status` (GET via stripe.checkout.Session.retrieve) use that base. Backend logs show: 1) POST .../checkout/sessions → 200, returns session_id cs_test_a1f5...; 2) GET .../checkout/sessions/cs_test_a1f5... → 404 resource_missing from Stripe (via same proxy). Reproduced 5x at 0/1/3/5s delays — not a propagation latency issue. The proxy itself answers 404, indicating the upstream Stripe account used for retrieve differs from create, or retrieve is unsupported through the proxy. Mitigation options: (a) wait for Emergent platform fix; (b) rely on /api/billing/webhook for tier application (already implemented, decoder reachable, but requires real Stripe-completed payment to test E2E); (c) call Stripe directly (not via proxy) using a real test key. db.payments persistence is unaffected and works correctly (verified directly via Mongo: 5/5 records persisted with session_id, user_id, tier, amount, days, status='pending')."
+}

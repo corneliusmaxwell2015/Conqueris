@@ -4,12 +4,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "@/src/auth";
 import { api, COLORS, FightResult, TransformationLog } from "@/src/api";
 
 export default function ProfileTab() {
   const { user, refresh, logout } = useAuth();
+  const router = useRouter();
   const [stance, setStance] = useState(user?.stance || "");
   const [weight, setWeight] = useState(user?.current_weight_lbs?.toString() || "");
   const [target, setTarget] = useState(user?.target_weight_lbs?.toString() || "");
@@ -92,6 +93,22 @@ export default function ProfileTab() {
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
           <Text style={styles.title}>FIGHTER PROFILE</Text>
           <Text style={styles.sub}>{user?.email}</Text>
+
+          <Section title="SUBSCRIPTION">
+            <View style={styles.tierRow}>
+              <View style={styles.tierBadge}>
+                <Text style={styles.tierBadgeText}>{(user?.tier || "free").toUpperCase()}</Text>
+              </View>
+              {user?.tier_expires_at && user.tier !== "free" && (
+                <Text style={styles.tierExp}>
+                  Renews: {new Date(user.tier_expires_at).toLocaleDateString()}
+                </Text>
+              )}
+            </View>
+            <TouchableOpacity testID="manage-subscription-btn" onPress={() => router.push("/paywall")} style={styles.btn}>
+              <Text style={styles.btnText}>{user?.tier === "free" ? "UPGRADE PLAN" : "MANAGE / RENEW"}</Text>
+            </TouchableOpacity>
+          </Section>
 
           <Section title="PHYSICAL METRICS">
             <Row>
@@ -207,4 +224,8 @@ const styles = StyleSheet.create({
   outcomeChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   outcomeText: { color: COLORS.textMuted, fontSize: 10, letterSpacing: 1, fontWeight: "700" },
   histRow: { flexDirection: "row", alignItems: "center", padding: 10, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, marginBottom: 6 },
+  tierRow: { flexDirection: "row", alignItems: "center", marginBottom: 10 },
+  tierBadge: { backgroundColor: COLORS.primary, paddingHorizontal: 12, paddingVertical: 4 },
+  tierBadgeText: { color: "#fff", fontSize: 12, fontWeight: "900", letterSpacing: 2 },
+  tierExp: { color: COLORS.textMuted, fontSize: 11, marginLeft: 12 },
 });

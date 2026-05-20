@@ -1,9 +1,9 @@
 import { useEffect, useState, useCallback } from "react";
-import { View, Text, StyleSheet, ScrollView, RefreshControl, ImageBackground, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet, ScrollView, RefreshControl, ImageBackground, TouchableOpacity, Image } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { api, COLORS, Video, FightResult, TransformationLog } from "@/src/api";
+import { api, COLORS, Video, FightResult, TransformationLog, SENSEI_AVATAR } from "@/src/api";
 import { useAuth } from "@/src/auth";
 
 export default function Dashboard() {
@@ -53,6 +53,33 @@ export default function Dashboard() {
           <TouchableOpacity onPress={logout} testID="logout-btn" style={styles.iconBtn}>
             <Ionicons name="log-out-outline" size={22} color={COLORS.textMuted} />
           </TouchableOpacity>
+        </View>
+
+        <View style={styles.senseiCard}>
+          <Image
+            source={{ uri: SENSEI_AVATAR }}
+            style={styles.senseiImg}
+          />
+          <View style={styles.senseiBody}>
+            <Text style={styles.senseiLabel}>SENSEI · LIVE FEED</Text>
+            <Text style={styles.senseiQuote} numberOfLines={4}>
+              "Welcome back, {user?.display_name?.split(" ")[0] || "champ"}. {user?.current_weight_lbs
+                ? `You sit at ${user.current_weight_lbs} lbs — ${totalLoss} lbs cut so far. Stay disciplined.`
+                : "Log a weight in your Profile so I can build your camp."}"
+            </Text>
+            <View style={styles.tierBadgeRow}>
+              <View style={[styles.tierBadge, user?.tier === "elite" ? { backgroundColor: "#FFD700" } : user?.tier === "pro" ? { backgroundColor: COLORS.primary } : { backgroundColor: COLORS.surfaceElevated, borderColor: COLORS.border, borderWidth: 1 }]}>
+                <Text style={[styles.tierBadgeText, (user?.tier === "elite" || user?.tier === "pro") ? { color: "#000" } : { color: COLORS.textMuted }]}>
+                  {(user?.tier || "free").toUpperCase()}
+                </Text>
+              </View>
+              {user?.tier === "free" && (
+                <TouchableOpacity testID="upgrade-cta" onPress={() => router.push("/paywall")} style={styles.upgradeBtn}>
+                  <Text style={styles.upgradeBtnText}>UPGRADE →</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
         </View>
 
         <ImageBackground
@@ -182,6 +209,16 @@ const styles = StyleSheet.create({
   rowSub: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
   empty: { padding: 16, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
   emptyText: { color: COLORS.textMuted, fontSize: 13 },
+  senseiCard: { flexDirection: "row", backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, marginBottom: 12, padding: 12 },
+  senseiImg: { width: 80, height: 110, borderWidth: 2, borderColor: COLORS.primary },
+  senseiBody: { flex: 1, marginLeft: 12 },
+  senseiLabel: { color: COLORS.primary, fontSize: 10, letterSpacing: 2, fontWeight: "900" },
+  senseiQuote: { color: COLORS.text, fontSize: 13, lineHeight: 19, marginTop: 6, fontStyle: "italic" },
+  tierBadgeRow: { flexDirection: "row", marginTop: 8, alignItems: "center" },
+  tierBadge: { paddingHorizontal: 10, paddingVertical: 4 },
+  tierBadgeText: { fontSize: 10, fontWeight: "900", letterSpacing: 2 },
+  upgradeBtn: { marginLeft: 10, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: COLORS.secondary },
+  upgradeBtnText: { color: "#fff", fontSize: 10, fontWeight: "900", letterSpacing: 1 },
 });
 
 // Stat style update needs flexBasis fix — use width via grid system instead

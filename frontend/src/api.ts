@@ -27,6 +27,8 @@ export type User = {
   height_in?: number | null;
   reach_in?: number | null;
   stance?: string | null;
+  tier?: string;
+  tier_expires_at?: string | null;
   created_at: string;
 };
 
@@ -181,4 +183,25 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ video_id }),
     }),
+
+  // Billing
+  billingStatus: () =>
+    req<{
+      tier: string;
+      tier_expires_at: string | null;
+      days_remaining: number | null;
+      pricing: Record<string, { amount: number; days: number; label: string }>;
+    }>("/billing/status"),
+  billingCheckout: (tier: "pro" | "elite") =>
+    req<{ url: string; session_id: string; tier: string; amount: number }>("/billing/checkout", {
+      method: "POST",
+      body: JSON.stringify({ tier }),
+    }),
+  billingCheckoutStatus: (session_id: string) =>
+    req<{ session_id: string; status: string; payment_status: string; tier_applied: boolean; user: User }>(
+      `/billing/checkout/${session_id}`,
+    ),
 };
+
+export const SENSEI_AVATAR =
+  "https://customer-assets.emergentagent.com/job_combat-recorder/artifacts/rkok74q1_image.png";

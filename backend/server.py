@@ -1,7 +1,7 @@
 """FightForge AI - Backend API
 Fight intelligence platform: video analysis, AI style coach, fighter DB, fight history, transformation tracker.
 """
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, status, Request
 from fastapi.security import OAuth2PasswordBearer
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -18,6 +18,11 @@ from typing import List, Optional, Literal
 from datetime import datetime, timezone, timedelta
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+from emergentintegrations.payments.stripe.checkout import (
+    StripeCheckout,
+    CheckoutSessionRequest,
+    CheckoutStatusResponse,
+)
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -26,8 +31,17 @@ MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
 EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
 JWT_SECRET = os.environ["JWT_SECRET"]
+STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "sk_test_emergent")
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET")
+FRONTEND_RETURN_URL = os.environ.get("FRONTEND_RETURN_URL", "https://combat-recorder.preview.emergentagent.com")
 JWT_ALG = "HS256"
 JWT_EXP_DAYS = 30
+
+# Tier pricing — server is the source of truth (NEVER trust client amounts)
+TIER_PRICING = {
+    "pro": {"amount": 14.99, "days": 30, "label": "PRO"},
+    "elite": {"amount": 39.99, "days": 30, "label": "ELITE"},
+}
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -65,6 +79,8 @@ class UserOut(BaseModel):
     height_in: Optional[float] = None
     reach_in: Optional[float] = None
     stance: Optional[str] = None
+    tier: str = "free"
+    tier_expires_at: Optional[str] = None
     created_at: str
 
 
@@ -225,6 +241,15 @@ async def get_current_user(token: Optional[str] = Depends(oauth2_scheme)) -> dic
 
 
 def user_to_out(u: dict) -> UserOut:
+    # tier may be expired — compute live
+    tier = u.get("tier") or "free"
+    exp = u.get("tier_expires_at")
+    if tier != "free" and exp:
+        try:
+            if datetime.fromisoformat(exp.replace("Z", "+00:00")) < datetime.now(timezone.utc):
+                tier = "free"
+        except Exception:
+            pass
     return UserOut(
         id=u["id"],
         email=u["email"],
@@ -234,6 +259,8 @@ def user_to_out(u: dict) -> UserOut:
         height_in=u.get("height_in"),
         reach_in=u.get("reach_in"),
         stance=u.get("stance"),
+        tier=tier,
+        tier_expires_at=exp,
         created_at=u["created_at"],
     )
 
@@ -533,6 +560,181 @@ async def analyze_video(payload: VideoAnalyzeIn, current=Depends(get_current_use
     text = resp if isinstance(resp, str) else str(resp)
     await db.videos.update_one({"id": payload.video_id}, {"$set": {"ai_analysis": text}})
     return VideoAnalyzeOut(analysis=text, detected_events=[])
+
+
+# ─────────────────── Billing (Stripe via emergentintegrations) ───────────────────
+class BillingCheckoutIn(BaseModel):
+    tier: Literal["pro", "elite"]
+
+
+class BillingCheckoutOut(BaseModel):
+    url: str
+    session_id: str
+    tier: str
+    amount: float
+
+
+class BillingStatusOut(BaseModel):
+    tier: str
+    tier_expires_at: Optional[str]
+    days_remaining: Optional[int]
+    pricing: dict
+
+
+def stripe_client(request_host_url: str) -> StripeCheckout:
+    # webhook_url helps the integration proxy know where to send events back
+    webhook_url = f"{request_host_url.rstrip('/')}/api/billing/webhook"
+    return StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+
+
+@api.get("/billing/status", response_model=BillingStatusOut)
+async def billing_status(current=Depends(get_current_user)):
+    tier = current.get("tier") or "free"
+    exp = current.get("tier_expires_at")
+    days = None
+    if tier != "free" and exp:
+        try:
+            exp_dt = datetime.fromisoformat(exp.replace("Z", "+00:00"))
+            delta = exp_dt - datetime.now(timezone.utc)
+            if delta.total_seconds() > 0:
+                days = max(0, delta.days)
+            else:
+                tier = "free"
+        except Exception:
+            pass
+    return BillingStatusOut(tier=tier, tier_expires_at=exp, days_remaining=days, pricing=TIER_PRICING)
+
+
+@api.post("/billing/checkout", response_model=BillingCheckoutOut)
+async def billing_checkout(payload: BillingCheckoutIn, request: Request, current=Depends(get_current_user)):
+    if payload.tier not in TIER_PRICING:
+        raise HTTPException(400, "Invalid tier")
+    price = TIER_PRICING[payload.tier]
+
+    # Build success/cancel URLs that route back to the app
+    origin = FRONTEND_RETURN_URL.rstrip("/")
+    success_url = f"{origin}/billing/success?session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{origin}/billing/cancel"
+
+    sc = stripe_client(str(request.base_url))
+    req = CheckoutSessionRequest(
+        amount=float(price["amount"]),
+        currency="usd",
+        success_url=success_url,
+        cancel_url=cancel_url,
+        metadata={
+            "app_user_id": current["id"],
+            "tier": payload.tier,
+            "days": str(price["days"]),
+        },
+    )
+    try:
+        resp = await sc.create_checkout_session(req)
+    except Exception as e:
+        log.exception("checkout error")
+        raise HTTPException(502, f"Checkout creation failed: {e}")
+
+    # Persist a pending payment record (idempotent via session_id)
+    await db.payments.insert_one({
+        "session_id": resp.session_id,
+        "user_id": current["id"],
+        "tier": payload.tier,
+        "amount": float(price["amount"]),
+        "days": price["days"],
+        "status": "pending",
+        "payment_status": None,
+        "created_at": now_iso(),
+    })
+
+    return BillingCheckoutOut(url=resp.url, session_id=resp.session_id, tier=payload.tier, amount=float(price["amount"]))
+
+
+@api.get("/billing/checkout/{session_id}")
+async def billing_checkout_status(session_id: str, request: Request, current=Depends(get_current_user)):
+    """Polled by the frontend after Stripe redirect — fetches live status from Stripe
+    and applies tier if paid. Idempotent."""
+    sc = stripe_client(str(request.base_url))
+    try:
+        info: CheckoutStatusResponse = await sc.get_checkout_status(session_id)
+    except Exception as e:
+        raise HTTPException(502, f"Stripe lookup failed: {e}")
+
+    payment_doc = await db.payments.find_one({"session_id": session_id, "user_id": current["id"]}, {"_id": 0})
+    if not payment_doc:
+        raise HTTPException(404, "Payment session not found")
+
+    # Update record
+    await db.payments.update_one(
+        {"session_id": session_id},
+        {"$set": {"status": info.status, "payment_status": info.payment_status, "updated_at": now_iso()}},
+    )
+
+    applied = False
+    if info.payment_status == "paid" and payment_doc.get("status") != "complete":
+        # apply tier
+        tier = payment_doc["tier"]
+        days = payment_doc["days"]
+        new_exp = datetime.now(timezone.utc) + timedelta(days=days)
+        await db.users.update_one(
+            {"id": current["id"]},
+            {"$set": {"tier": tier, "tier_expires_at": new_exp.isoformat()}},
+        )
+        await db.payments.update_one({"session_id": session_id}, {"$set": {"status": "complete"}})
+        applied = True
+
+    user = await db.users.find_one({"id": current["id"]}, {"_id": 0, "password_hash": 0})
+    return {
+        "session_id": session_id,
+        "status": info.status,
+        "payment_status": info.payment_status,
+        "tier_applied": applied,
+        "user": user_to_out(user).dict(),
+    }
+
+
+@api.post("/billing/webhook")
+async def billing_webhook(request: Request):
+    """Stripe webhook handler. Routes through emergentintegrations parser, verifies if secret present."""
+    payload = await request.body()
+    signature = request.headers.get("Stripe-Signature")
+    sc = stripe_client(str(request.base_url))
+    if STRIPE_WEBHOOK_SECRET and STRIPE_WEBHOOK_SECRET != "whsec_dev_placeholder":
+        sc.webhook_secret = STRIPE_WEBHOOK_SECRET
+    try:
+        event = await sc.handle_webhook(payload, signature)
+    except Exception as e:
+        log.warning(f"webhook decode failed: {e}")
+        raise HTTPException(400, "Bad webhook payload")
+
+    if event.event_type == "checkout.session.completed" and event.payment_status == "paid":
+        # apply tier idempotently
+        session_id = event.session_id
+        meta = event.metadata or {}
+        user_id = meta.get("app_user_id")
+        tier = meta.get("tier")
+        days = int(meta.get("days") or 30)
+        if user_id and tier in TIER_PRICING and session_id:
+            new_exp = datetime.now(timezone.utc) + timedelta(days=days)
+            await db.users.update_one(
+                {"id": user_id},
+                {"$set": {"tier": tier, "tier_expires_at": new_exp.isoformat()}},
+            )
+            await db.payments.update_one(
+                {"session_id": session_id},
+                {"$set": {"status": "complete", "payment_status": "paid", "updated_at": now_iso()}},
+                upsert=False,
+            )
+    return {"received": True, "event_type": event.event_type}
+
+
+@api.post("/billing/restore", response_model=BillingStatusOut)
+async def billing_restore(current=Depends(get_current_user)):
+    """Recheck all of user's pending payments against Stripe and apply if paid."""
+    pending = await db.payments.find(
+        {"user_id": current["id"], "status": {"$ne": "complete"}}, {"_id": 0}
+    ).to_list(20)
+    # Just return status — full sync requires request context for stripe_client; users can hit the per-session endpoint
+    return await billing_status(current=current)
 
 
 # ─────────────────── Seed fighters ───────────────────

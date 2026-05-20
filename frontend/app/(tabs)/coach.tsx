@@ -5,7 +5,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { api, COLORS, Fighter } from "@/src/api";
+import { api, COLORS, Fighter, SENSEI_AVATAR } from "@/src/api";
 
 export default function CoachTab() {
   const [fighters, setFighters] = useState<Fighter[]>([]);
@@ -41,8 +41,13 @@ export default function CoachTab() {
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-          <Text style={styles.title}>AI SENSEI COPILOT</Text>
-          <Text style={styles.sub}>Synthesize a custom counter-style for your opponent</Text>
+          <View style={styles.headerRow}>
+            <Image source={{ uri: SENSEI_AVATAR }} style={styles.senseiHead} />
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={styles.title}>AI SENSEI COPILOT</Text>
+              <Text style={styles.sub}>Synthesize a custom counter-style for your opponent</Text>
+            </View>
+          </View>
 
           <Text style={styles.sectionLabel}>1 · SELECT OPPONENT FROM DB</Text>
           <FlatList
@@ -105,7 +110,13 @@ export default function CoachTab() {
 
           {output && (
             <View style={styles.outputCard} testID="coach-output">
-              {output.style_name && <Text style={styles.outputStyle}>★ {output.style_name}</Text>}
+              <View style={styles.outputHeaderRow}>
+                <Image source={{ uri: SENSEI_AVATAR }} style={styles.outputAvatar} />
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={styles.outputBy}>SENSEI · TACTICAL REPORT</Text>
+                  {output.style_name && <Text style={styles.outputStyle}>★ {output.style_name}</Text>}
+                </View>
+              </View>
               <Text style={styles.outputText}>{output.recommendation}</Text>
             </View>
           )}
@@ -138,6 +149,11 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.primary,
     padding: 16, marginTop: 20,
   },
-  outputStyle: { color: COLORS.primary, fontSize: 18, fontWeight: "900", letterSpacing: 1.5, marginBottom: 12 },
+  outputStyle: { color: COLORS.primary, fontSize: 18, fontWeight: "900", letterSpacing: 1.5, marginTop: 2 },
   outputText: { color: COLORS.text, fontSize: 13, lineHeight: 20, fontFamily: Platform.select({ ios: "Menlo", android: "monospace" }) },
+  headerRow: { flexDirection: "row", alignItems: "center", marginBottom: 16 },
+  senseiHead: { width: 56, height: 76, borderWidth: 2, borderColor: COLORS.primary },
+  outputHeaderRow: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
+  outputAvatar: { width: 36, height: 50, borderWidth: 1, borderColor: COLORS.primary },
+  outputBy: { color: COLORS.primary, fontSize: 10, fontWeight: "900", letterSpacing: 2 },
 });
