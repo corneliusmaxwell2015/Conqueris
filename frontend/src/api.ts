@@ -234,6 +234,11 @@ export const api = {
     req<{ session_id: string; status: string; payment_status: string; tier_applied: boolean; user: User }>(
       `/billing/checkout/${session_id}`,
     ),
+  billingDevSimulatePaid: (session_id: string) =>
+    req<{ applied?: boolean; already_complete?: boolean; tier?: string; user: User }>(
+      `/billing/dev/simulate-paid/${session_id}`,
+      { method: "POST" },
+    ),
 
   // Google OAuth
   googleAuth: (session_token: string) =>

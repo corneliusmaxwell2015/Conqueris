@@ -68,6 +68,21 @@ export default function PaywallScreen() {
         await loadStatus();
         setActiveSession(null);
         Alert.alert("Unlocked", `Welcome to ${r.user.tier?.toUpperCase()}!`);
+        setBusy(false);
+        return;
+      }
+      // DEV MODE FALLBACK: when running against Emergent test Stripe proxy, real webhooks
+      // don't fire and Stripe retrieve isn't supported. Manually mark as paid for testing.
+      try {
+        const dev = await api.billingDevSimulatePaid(activeSession);
+        if (dev.applied || dev.already_complete) {
+          await refresh();
+          await loadStatus();
+          setActiveSession(null);
+          Alert.alert("Unlocked (Test Mode)", `Welcome to ${dev.user.tier?.toUpperCase()}! In production with real Stripe keys, this happens automatically via webhook.`);
+        }
+      } catch {
+        // 403 — real Stripe key is set, dev simulate disabled. Tier will be applied by real webhook.
       }
     } catch {}
     setBusy(false);
@@ -169,7 +184,8 @@ export default function PaywallScreen() {
 
         <Text style={styles.legal}>
           Payments processed securely by Stripe. Each tier grants 30 days of premium access.
-          Manage or cancel anytime from your Profile.
+          Manage or cancel anytime from your Profile.{"\n\n"}
+          ⚠️ TEST MODE — using a test card (4242 4242 4242 4242, any future expiry, any CVC). After payment, hit RESTORE to apply your tier. Real charges only happen with a live Stripe key.
         </Text>
       </ScrollView>
     </SafeAreaView>

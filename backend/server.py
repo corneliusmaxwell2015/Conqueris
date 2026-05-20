@@ -934,6 +934,38 @@ async def billing_restore(current=Depends(get_current_user)):
     return await billing_status(current=current)
 
 
+@api.post("/billing/dev/simulate-paid/{session_id}")
+async def billing_dev_simulate_paid(session_id: str, current=Depends(get_current_user)):
+    """DEV-ONLY shortcut: when running against the Emergent test proxy (sk_test_emergent),
+    real Stripe webhooks don't fire back to us, so we provide this manual trigger to mark
+    a checkout session as paid and apply the tier. Auto-disabled when a real Stripe key is set."""
+    if STRIPE_API_KEY != "sk_test_emergent":
+        raise HTTPException(403, "Dev simulation disabled (real Stripe key detected)")
+
+    payment_doc = await db.payments.find_one(
+        {"session_id": session_id, "user_id": current["id"]}, {"_id": 0}
+    )
+    if not payment_doc:
+        raise HTTPException(404, "Payment session not found")
+    if payment_doc.get("status") == "complete":
+        user = await db.users.find_one({"id": current["id"]}, {"_id": 0, "password_hash": 0})
+        return {"already_complete": True, "user": user_to_out(user).dict()}
+
+    new_exp = datetime.now(timezone.utc) + timedelta(days=payment_doc["days"])
+    await db.users.update_one(
+        {"id": current["id"]},
+        {"$set": {"tier": payment_doc["tier"], "tier_expires_at": new_exp.isoformat()}},
+    )
+    await db.payments.update_one(
+        {"session_id": session_id},
+        {"$set": {"status": "complete", "payment_status": "paid", "updated_at": now_iso()}},
+    )
+    user = await db.users.find_one({"id": current["id"]}, {"_id": 0, "password_hash": 0})
+    return {"applied": True, "tier": payment_doc["tier"], "user": user_to_out(user).dict()}
+
+
+
+
 # ─────────────────── Auth: Google OAuth (via Emergent session API) ───────────────────
 class GoogleAuthIn(BaseModel):
     session_token: str
