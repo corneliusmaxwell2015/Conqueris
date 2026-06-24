@@ -25,6 +25,7 @@ from emergentintegrations.payments.stripe.checkout import (
     CheckoutSessionRequest,
     CheckoutStatusResponse,
 )
+from cachetools import TTLCache
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -48,9 +49,16 @@ TIER_PRICING = {
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
 
-app = FastAPI(title="FightForge AI")
+app = FastAPI(title="Conqueris")
 api = APIRouter(prefix="/api")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
+
+# In-memory TTL caches (replace with Redis later if needed)
+cache_technique_recent = TTLCache(maxsize=64, ttl=300)
+cache_strategy = TTLCache(maxsize=512, ttl=600)
+cache_codex_search = TTLCache(maxsize=256, ttl=900)
+cache_scrolls_recent = TTLCache(maxsize=32, ttl=180)
+cache_profile = TTLCache(maxsize=1024, ttl=600)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 log = logging.getLogger("fightforge")
@@ -277,7 +285,7 @@ def user_to_out(u: dict) -> UserOut:
 # ─────────────────── Routes: health ───────────────────
 @api.get("/")
 async def root():
-    return {"app": "FightForge AI", "status": "live", "version": "1.0.0"}
+    return {"app": "Conqueris", "status": "live", "version": "2.0.0"}
 
 
 # ─────────────────── Auth ───────────────────
@@ -1425,8 +1433,12 @@ async def startup():
         docs = [{"id": str(uuid.uuid4()), **f} for f in SEED_FIGHTERS]
         await db.fighters.insert_many(docs)
         log.info(f"Seeded {len(docs)} fighters")
-    # ensure index
     await db.users.create_index("email", unique=True)
+    await db.codex_entries.create_index("name")
+    await db.codex_entries.create_index("discipline")
+    if await db.codex_entries.count_documents({}) == 0:
+        await db.codex_entries.insert_many([dict(e) for e in SEED_CODEX])
+        log.info(f"Seeded {len(SEED_CODEX)} codex entries")
 
 
 @app.on_event("shutdown")
